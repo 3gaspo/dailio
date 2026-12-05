@@ -448,13 +448,13 @@ export const TodayPage: React.FC = () => {
       }
     });
 
-    if (periodicity === 'daily') {
-      setDailyDoc(prev => prev ? { ...prev, done: newDone, subDone: newSubDone } : null);
-    } else {
-      setWeeklyDoc(prev => prev ? { ...prev, done: newDone, subDone: newSubDone } : null);
-    }
-
     await data.updatePeriodDoc(user.uid, periodicity, key, { done: newDone, subDone: newSubDone });
+
+    // Retry must see the last confirmed state, and a late save belongs to its original period.
+    const currentKey = periodicity === 'daily' ? getDailyKey() : getWeeklyKey();
+    if (key !== currentKey) return;
+    const setPeriodDoc = periodicity === 'daily' ? setDailyDoc : setWeeklyDoc;
+    setPeriodDoc(prev => prev ? { ...prev, done: newDone, subDone: newSubDone } : null);
   };
 
   const handleUngroup = async (groupId: string, periodicity: 'daily' | 'weekly') => {

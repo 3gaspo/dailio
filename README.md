@@ -117,6 +117,8 @@ Les clés hebdomadaires utilisent l’année ISO : le 29 décembre 2025 appartie
 
 ## Chargement et données initiales
 
+Dans Today, la complétion d’un groupe s’affiche après confirmation de l’enregistrement. En cas d’échec, `Retry` reprend la même action à partir de l’état enregistré.
+
 Un échec de lecture affiche un message bref avec la commande `Reload page`, sans présenter une fausse liste vide. Le rechargement relance la lecture des données existantes. Les échecs d'enregistrement conservent leurs messages et parcours de nouvelle tentative dans le formulaire ou l'action concernés.
 
 Les catégories par défaut sont ajoutées à la première connexion. Les suppressions sont conservées dans le stockage choisi, y compris si toutes les catégories sont supprimées. Une reconnexion ou un autre client Firebase ne complète pas automatiquement la liste ; les habitudes et leur historique sont conservés. Seule une réinitialisation complète explicite rétablit les catégories initiales.
