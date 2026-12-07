@@ -1,7 +1,7 @@
 import { isGuestSession } from '@3gaspo/app-ui/guestSession';
 import { DataLoadError, StateFeedback } from '../components/StateFeedback';
 import { DEFAULT_THEME } from '@3gaspo/app-ui/themePreference';
-import React, { createContext, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { AuthProvider, Category, DataProvider, StarterHabit, User, UserSettings } from '../types';
 import { LocalAuthProvider } from './LocalAuthProvider';
 import { LocalDataProvider } from './LocalDataProvider';
@@ -37,19 +37,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     loading: boolean;
   } | null>(null);
   const [loadError, setLoadError] = useState(false);
-  const reportLoadError = (error: unknown) => {
+  const reportLoadError = useCallback((error: unknown) => {
     console.error('Could not load Dailio data:', error);
     setLoadError(true);
-  };
+  }, []);
   const settingsWrites = useRef<Promise<void>>(Promise.resolve());
   const settingsVersion = useRef(0);
   const [settingsError, setSettingsError] = useState<string | null>(null);
 
   const refreshCategories = async () => {
     if (!state?.user) return;
+    const { user, data } = state;
     try {
-      const cats = await state.data.getCategories(state.user.uid);
-      setState(prev => prev ? { ...prev, categories: cats } : null);
+      const cats = await data.getCategories(user.uid);
+      setState(prev => prev?.user?.uid === user.uid ? { ...prev, categories: cats } : prev);
     } catch (error) { reportLoadError(error); }
   };
 
@@ -92,28 +93,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       unsubscribe = auth.onAuthStateChanged(async (user) => {
         const current = ++version;
+        if (!active) return;
+        setLoadError(false);
+        const session = {
+          auth,
+          data,
+          user,
+          categories: [],
+          settings: { dailyObjective: 0.8, weeklyObjective: 0.8, theme: DEFAULT_THEME },
+          isDevMode: !hasFirebase && !isGuestSession,
+        };
+        setState({ ...session, loading: !!user });
+        if (!user) return;
+
         try {
-          let categories: Category[] = [];
-          let settings: UserSettings = { dailyObjective: 0.8, weeklyObjective: 0.8, theme: DEFAULT_THEME };
-          if (user) {
-            [categories, settings] = await Promise.all([
-              data.getCategories(user.uid),
-              data.getSettings(user.uid)
-            ]);
-          }
+          const [categories, settings] = await Promise.all([
+            data.getCategories(user.uid),
+            data.getSettings(user.uid),
+          ]);
           if (!active || current !== version) return;
-          setLoadError(false);
-          setState({
-            auth,
-            data,
-            user,
-            categories,
-            settings,
-            isDevMode: !hasFirebase && !isGuestSession,
-            loading: false
-          });
-        } catch (error) { if (active && current === version) reportLoadError(error); }
-      }, error => { if (active) reportLoadError(error); });
+          setState({ ...session, categories, settings, loading: false });
+        } catch (error) {
+          if (active && current === version) reportLoadError(error);
+        }
+      }, error => {
+        version++;
+        if (active) reportLoadError(error);
+      });
     } catch (error) { reportLoadError(error); }
 
     return () => { active = false; unsubscribe(); };

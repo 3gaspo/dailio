@@ -1,4 +1,5 @@
 import { initializeApp } from 'firebase/app';
+import { clearAccountOnboarding, startAccountOnboarding } from '@3gaspo/app-ui/accountOnboarding';
 import { getAuth, signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail, signOut, onAuthStateChanged } from 'firebase/auth';
 import { AuthProvider, User } from '../types';
 
@@ -29,13 +30,15 @@ export class FirebaseAuthProvider implements AuthProvider {
   }
 
   async signUp(email: string, pass: string) {
-    await createUserWithEmailAndPassword(this.auth, email, pass);
+    const { user } = await createUserWithEmailAndPassword(this.auth, email, pass);
+    startAccountOnboarding(user.uid);
   }
 
   resetPassword = (email: string) => sendPasswordResetEmail(this.auth, email);
 
   async signOut() {
     await signOut(this.auth);
+    clearAccountOnboarding();
   }
 
   onAuthStateChanged(callback: (user: User | null) => void, onError?: (error: unknown) => void) {

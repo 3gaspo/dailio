@@ -1,5 +1,5 @@
 import { ActionButton } from '@3gaspo/app-ui/ActionButton';
-import React from 'react';
+import React, { useId } from 'react';
 import { Category } from '../types';
 import { Check, GripVertical, Trash2, Pencil } from 'lucide-react';
 import { cn } from '../utils/cn';
@@ -32,12 +32,15 @@ export const HabitRow: React.FC<HabitRowProps> = ({
   const managing = isReorderMode || isGroupingMode;
   const hasSteps = habit.multiplicity > 1 && !managing;
   const hasWeeklyCount = isWeekly && habit.completed && (habit.multiplicity <= 1 || !habit.multiplicity) && !habit.isAntiTask && !managing;
-  const emphasis = habit.isBold ? (isWeekly ? 'Not completed in previous active week' : 'Not completed yesterday') : '';
+  const needsCatchUp = habit.needsCatchUp && !habit.completed && !managing;
+  const catchUpId = useId();
+  const catchUpDescription = isWeekly ? 'Not completed in the previous active week' : 'Not completed yesterday';
 
   return (
     <div onClick={() => { if (isGroupingMode) onSelectToggle?.(); }}
       className={cn('habit-card bg-white dark:bg-white/5 rounded-2xl select-none',
         !isReorderMode && (isGroupingMode ? 'ui-interactive-surface' : 'ui-interactive-surface--actions'),
+        needsCatchUp && 'habit-catch-up',
         (hasSteps || hasWeeklyCount) && 'habit-card-with-controls',
         isReorderMode && 'ring-2 ring-ui-ink/5',
         isGroupingMode && 'cursor-pointer hover:bg-black/5 dark:hover:bg-white/10',
@@ -55,18 +58,16 @@ export const HabitRow: React.FC<HabitRowProps> = ({
             <div className="p-1 text-ui-ink/30 cursor-grab active:cursor-grabbing"><GripVertical size={20} /></div>
           ) : (
             <ActionButton scope="dailio-habits" type="button" aria-label={`Complete ${habit.name}`} aria-pressed={habit.completed}
+              aria-describedby={needsCatchUp ? catchUpId : undefined}
               onClick={e => { e.stopPropagation(); return onToggle(); }}
               className={cn('w-8 h-8 rounded-xl border-2 flex items-center justify-center transition-all shrink-0',
                 habit.completed ? 'bg-ui-primary border-black dark:border-white text-ui-primary-text' : 'border-ui-ink/10 text-transparent hover:border-black/30 dark:hover:border-white/30')}>
-              <Check size={18} strokeWidth={3} className={cn(habit.isAntiTask && !habit.completed && 'rotate-45')} />
+              <Check size={18} strokeWidth={3} aria-hidden="true" className={cn(habit.isAntiTask && !habit.completed && 'rotate-45')} />
             </ActionButton>
           )}
         </div>
-        <span title={emphasis ? `${habit.name} — ${emphasis}` : habit.name}
-          className={cn('habit-name', habit.isBold ? 'font-bold' : 'font-semibold',
-            habit.completed && !isGroupingMode
-              ? (habit.isBold ? 'text-orange-500/40 dark:text-orange-400/40 line-through' : 'text-ui-ink/30 line-through')
-              : (habit.isBold ? 'text-orange-500 dark:text-orange-400' : 'text-ui-ink'))}>
+        <span title={habit.name}
+          className={cn('habit-name font-semibold', habit.completed && !isGroupingMode ? 'text-ui-ink/30 line-through' : 'text-ui-ink')}>
           {habit.name}
         </span>
         {hasWeeklyCount && <div className="habit-weekly-count">
@@ -88,6 +89,7 @@ export const HabitRow: React.FC<HabitRowProps> = ({
             className="ui-icon-button ui-row-action text-ui-ink/60 hover:text-red-500" title={habit.isOneOff ? 'Delete task' : 'Delete habit'} aria-label={habit.isOneOff ? 'Delete task' : 'Delete habit'}><Trash2 size={16} /></ActionButton>
         </div>}
       </div>
+      {needsCatchUp && <span id={catchUpId} className="ui-visually-hidden">{catchUpDescription}</span>}
       {habit.isAntiTask && <div className="habit-secondary">
         <span className="text-[9px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-red-500/10 text-red-600 dark:text-red-400 border border-red-500/20" title="Anti-task to avoid">Anti-task</span>
       </div>}

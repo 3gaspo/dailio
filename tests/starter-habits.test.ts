@@ -30,6 +30,10 @@ test('starter suggestions respect the answers, existing habits and available cat
   const withoutAnswers = starterSuggestions({ dog: false, sport: ' ', instrument: '' }, [], []);
   assert.deepEqual(withoutAnswers.map(item => item.habit.name),
     ['Drink water', 'Stretch', 'Do the dishes', 'Clean the house', 'Read', 'Do the laundry']);
+  const withPlaceholders = starterSuggestions({ dog: false, sport: ' None ', instrument: ' N/A ' }, [], []);
+  assert.deepEqual(withPlaceholders, withoutAnswers);
+  const withNA = starterSuggestions({ dog: false, sport: '', instrument: 'NA' }, [], []);
+  assert.deepEqual(withNA, withoutAnswers);
 });
 
 test('starter habits and completion persist together, including on retry and for legacy accounts', async () => {

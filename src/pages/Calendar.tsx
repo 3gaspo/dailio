@@ -1,32 +1,45 @@
 import { appStorage } from '@3gaspo/app-ui/guestSession';
 import { ActionButton } from '@3gaspo/app-ui/ActionButton';
 import { formatDate, formatMonth } from '@3gaspo/app-ui/formats';
+import { useLocalDay } from '@3gaspo/app-ui/useLocalDay';
 import { ValidatedForm } from '../components/ValidatedForm';
 import { CalendarHeader } from '../components/CalendarHeader';
 import { StateFeedback } from '../components/StateFeedback';
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useApp } from '../providers/AppProvider';
 import { getDailyKey, getWeeklyKey } from '../utils/dateUtils';
 import { computePeriodStats } from '../utils/habitLogic';
-import { Habit, PeriodDoc, Category } from '../types';
-import { ChevronLeft, ChevronRight, Plus, Trash2, Check, Pencil } from 'lucide-react';
+import { DataProvider, Habit, PeriodDoc } from '../types';
+import { Plus, Trash2, Check, Pencil } from 'lucide-react';
 import { Modal } from '../components/Modal';
 import { EditHabitModal } from '../components/EditHabitModal';
 import { motion } from 'motion/react';
-import { startOfMonth, endOfMonth, startOfWeek, endOfWeek, eachDayOfInterval, format, addMonths, subMonths, isSameMonth, isSameDay, startOfYear, endOfYear, eachWeekOfInterval, getISOWeek, getYear, isBefore, isAfter, startOfDay, isSameWeek } from 'date-fns';
+import { startOfMonth, endOfMonth, startOfWeek, endOfWeek, eachDayOfInterval, format, addMonths, subMonths, isSameMonth, isSameDay, startOfYear, endOfYear, eachWeekOfInterval, getISOWeek, getYear, isBefore, isSameWeek } from 'date-fns';
 
 export const CalendarPage: React.FC = () => {
-  const { user, data, settings, reportLoadError } = useApp();
+  const { user, data, categories, settings, reportLoadError } = useApp();
+  const uid = user?.uid;
+  const today = useLocalDay();
   const [view, setView] = useState<'daily' | 'weekly'>(() => {
     return (appStorage.getItem('dailio_calendar_view') as 'daily' | 'weekly') || 'daily';
   });
-  const [currentMonth, setCurrentMonth] = useState(new Date());
-  const [habits, setHabits] = useState<Habit[]>([]);
-  const [categories, setCategories] = useState<Category[]>([]);
-  const [periodDocs, setPeriodDocs] = useState<Record<string, PeriodDoc>>({});
-  const [loading, setLoading] = useState(true);
+  const [currentMonth, setCurrentMonth] = useState(() => startOfMonth(today));
+  const [calendar, setCalendar] = useState<{ range: string; habits: Habit[]; periodDocs: Record<string, PeriodDoc> } | null>(null);
+  const habitsRead = useRef<{ uid: string; data: DataProvider; result: Promise<Habit[]> } | null>(null);
+  const refresh = useRef<(includeHabits?: boolean) => Promise<void>>(async () => {});
+
+  const periodStart = view === 'daily' ? startOfWeek(startOfMonth(currentMonth), { weekStartsOn: 1 }) : startOfYear(today);
+  const periodEnd = view === 'daily' ? endOfWeek(endOfMonth(currentMonth), { weekStartsOn: 1 }) : endOfYear(today);
+  const keyForDate = view === 'daily' ? getDailyKey : getWeeklyKey;
+  const firstKey = keyForDate(periodStart);
+  const lastKey = keyForDate(periodEnd);
+  const range = `${uid}:${view}:${firstKey}:${lastKey}`;
+  const loading = calendar?.range !== range;
+  const habits = loading ? [] : calendar.habits;
+  const periodDocs = loading ? {} : calendar.periodDocs;
   
-  const [selectedPeriod, setSelectedPeriod] = useState<{ key: string; date: Date } | null>(null);
+  const [selection, setSelectedPeriod] = useState<{ key: string; date: Date; range: string } | null>(null);
+  const selectedPeriod = selection?.range === range ? selection : null;
   const [newOneOffName, setNewOneOffName] = useState('');
   const [editingHabit, setEditingHabit] = useState<any | null>(null);
 
@@ -34,44 +47,29 @@ export const CalendarPage: React.FC = () => {
     appStorage.setItem('dailio_calendar_view', view);
   }, [view]);
 
-  const fetchData = async () => {
-    if (!user) {
-      setLoading(false);
-      return;
-    }
-    try {
-      const h = await data.getHabits(user.uid);
-      setHabits(h);
-      const cats = await data.getCategories(user.uid);
-      setCategories(cats);
-    
-      const docs: Record<string, PeriodDoc> = {};
-      if (view === 'daily') {
-        const start = startOfWeek(startOfMonth(currentMonth), { weekStartsOn: 1 });
-        const end = endOfWeek(endOfMonth(currentMonth), { weekStartsOn: 1 });
-        const days = eachDayOfInterval({ start, end });
-        await Promise.all(days.map(async d => {
-          const key = getDailyKey(d);
-          const doc = await data.getPeriodDoc(user.uid, 'daily', key);
-          if (doc) docs[key] = doc;
-        }));
-      } else {
-        const start = startOfYear(new Date());
-        const end = endOfYear(new Date());
-        const weeks = eachWeekOfInterval({ start, end }, { weekStartsOn: 1 });
-        await Promise.all(weeks.map(async w => {
-          const key = getWeeklyKey(w);
-          const doc = await data.getPeriodDoc(user.uid, 'weekly', key);
-          if (doc) docs[key] = doc;
-        }));
-      }
-      setPeriodDocs(docs);
-    } catch (error) { reportLoadError(error); } finally { setLoading(false); }
-  };
-
   useEffect(() => {
-    fetchData();
-  }, [user, view, currentMonth]);
+    if (!uid) return;
+    let active = true;
+    let latest = 0;
+    refresh.current = async (includeHabits = false) => {
+      if (!active) return;
+      const request = ++latest;
+      try {
+        if (includeHabits || habitsRead.current?.uid !== uid || habitsRead.current.data !== data) {
+          habitsRead.current = { uid, data, result: data.getHabits(uid) };
+        }
+        const [habits, periodDocs] = await Promise.all([
+          habitsRead.current.result,
+          data.getPeriodDocs(uid, view, firstKey, lastKey),
+        ]);
+        if (active && request === latest) setCalendar({ range, habits, periodDocs });
+      } catch (error) {
+        if (active && request === latest) reportLoadError(error);
+      }
+    };
+    void refresh.current();
+    return () => { active = false; };
+  }, [data, uid, view, firstKey, lastKey, range, reportLoadError]);
 
   const handleToggle = async (id: string, completed: boolean) => {
     if (!user || !selectedPeriod) return;
@@ -90,7 +88,7 @@ export const CalendarPage: React.FC = () => {
     }
 
     await data.updatePeriodDoc(user.uid, view, key, { done: newDone, subDone: newSubDone });
-    fetchData();
+    await refresh.current();
   };
 
   const handleIncrementWeekly = async (id: string) => {
@@ -108,7 +106,7 @@ export const CalendarPage: React.FC = () => {
     const newSubDone = { ...(doc?.subDone || {}), [id]: newCount };
 
     await data.updatePeriodDoc(user.uid, view, key, { done: newDone, subDone: newSubDone });
-    fetchData();
+    await refresh.current();
   };
 
   const handleSubToggle = async (id: string, subIndex: number) => {
@@ -127,7 +125,7 @@ export const CalendarPage: React.FC = () => {
     const newSubDone = { ...(doc?.subDone || {}), [id]: newCount };
 
     await data.updatePeriodDoc(user.uid, view, key, { done: newDone, subDone: newSubDone });
-    fetchData();
+    await refresh.current();
   };
 
   const handleDecrementWeekly = async (id: string) => {
@@ -146,7 +144,7 @@ export const CalendarPage: React.FC = () => {
     const newSubDone = { ...(doc?.subDone || {}), [id]: newCount };
 
     await data.updatePeriodDoc(user.uid, view, key, { done: newDone, subDone: newSubDone });
-    fetchData();
+    await refresh.current();
   };
 
   const handleSkip = async (id: string) => {
@@ -159,7 +157,7 @@ export const CalendarPage: React.FC = () => {
     delete newDone[id];
     delete newSubDone[id];
     await data.updatePeriodDoc(user.uid, view, key, { skippedHabitIds: newSkipped, done: newDone, subDone: newSubDone });
-    fetchData();
+    await refresh.current();
   };
 
   const handleAddOneOff = async (e: React.FormEvent) => {
@@ -172,7 +170,7 @@ export const CalendarPage: React.FC = () => {
       oneOffHabits: [...(doc?.oneOffHabits || []), newOneOff]
     });
     setNewOneOffName('');
-    fetchData();
+    await refresh.current();
   };
 
   const handleDeleteOneOff = async (id: string) => {
@@ -185,7 +183,7 @@ export const CalendarPage: React.FC = () => {
     delete newDone[id];
     delete newSubDone[id];
     await data.updatePeriodDoc(user.uid, view, key, { oneOffHabits: newOneOffs, done: newDone, subDone: newSubDone });
-    fetchData();
+    await refresh.current();
   };
 
   const handleOpenEdit = (h: any) => {
@@ -283,7 +281,7 @@ export const CalendarPage: React.FC = () => {
     }
 
     setEditingHabit(null);
-    await fetchData();
+    await refresh.current(!wasOneOff || !newIsOneOff);
   };
 
   const handleToggleAbsent = async () => {
@@ -293,13 +291,11 @@ export const CalendarPage: React.FC = () => {
     const stats = computePeriodStats(key, view, habits, doc);
     const newAbsent = !stats.isAbsent;
     await data.updatePeriodDoc(user.uid, view, key, { isAbsent: newAbsent });
-    fetchData();
+    await refresh.current();
   };
 
   const renderDaily = () => {
-    const start = startOfWeek(startOfMonth(currentMonth), { weekStartsOn: 1 });
-    const end = endOfWeek(endOfMonth(currentMonth), { weekStartsOn: 1 });
-    const days = eachDayOfInterval({ start, end });
+    const days = eachDayOfInterval({ start: periodStart, end: periodEnd });
 
     return (
       <div className="ui-calendar-grid">
@@ -311,7 +307,6 @@ export const CalendarPage: React.FC = () => {
           const periodDoc = periodDocs[key] || null;
           const stats = computePeriodStats(key, 'daily', habits, periodDoc);
           const isCurrentMonth = isSameMonth(d, currentMonth);
-          const today = startOfDay(new Date());
           const isToday = isSameDay(d, today);
           const isPast = isBefore(d, today);
           const isDone = stats.to_do > 0 && stats.done === stats.to_do;
@@ -342,7 +337,7 @@ export const CalendarPage: React.FC = () => {
           return (
             <ActionButton scope="dailio-calendar"
               key={key}
-              onClick={() => setSelectedPeriod({ key, date: d })}
+              onClick={() => setSelectedPeriod({ key, date: d, range })}
               data-date={key}
               title={dayLabel}
               aria-label={dayLabel}
@@ -366,17 +361,15 @@ export const CalendarPage: React.FC = () => {
   };
 
   const renderWeekly = () => {
-    const start = startOfYear(new Date());
-    const end = endOfYear(new Date());
-    const weeks = eachWeekOfInterval({ start, end }, { weekStartsOn: 1 });
+    const weeks = eachWeekOfInterval({ start: periodStart, end: periodEnd }, { weekStartsOn: 1 });
+    const currentWeekStart = startOfWeek(today, { weekStartsOn: 1 });
 
     return (
       <div className="ui-calendar-weeks">
         {weeks.map(w => {
           const key = getWeeklyKey(w);
           const stats = computePeriodStats(key, 'weekly', habits, periodDocs[key] || null);
-          const currentWeekStart = startOfWeek(new Date(), { weekStartsOn: 1 });
-          const isCurrentWeek = isSameWeek(w, new Date(), { weekStartsOn: 1 });
+          const isCurrentWeek = isSameWeek(w, today, { weekStartsOn: 1 });
           const isPastWeek = isBefore(w, currentWeekStart);
           const isDone = stats.to_do > 0 && stats.done >= stats.to_do;
           const isIncomplete = stats.to_do > 0 && stats.done < stats.to_do;
@@ -400,7 +393,7 @@ export const CalendarPage: React.FC = () => {
           return (
             <ActionButton scope="dailio-calendar"
               key={key}
-              onClick={() => setSelectedPeriod({ key, date: w })}
+              onClick={() => setSelectedPeriod({ key, date: w, range })}
               title={'Week ' + weekNum + ', ' + getYear(w)} aria-current={isCurrentWeek ? 'date' : undefined} aria-pressed={selectedPeriod?.key === key}
               className={cn(
                 "ui-calendar-day transition-colors",
@@ -442,24 +435,25 @@ export const CalendarPage: React.FC = () => {
 
       </header>
 
-      {loading ? <StateFeedback kind="loading" /> : (
-        !user ? (
-          <div className="flex flex-col items-center justify-center py-20 text-center">
-            <h1 className="text-2xl font-bold mb-4 dark:text-white">Calendar</h1>
-            <p className="text-ui-ink/40 mb-8">Please sign in to view your calendar.</p>
-            <ActionButton scope="dailio-calendar"
-              onClick={() => window.location.href = '/settings'}
-              className="ui-button ui-button-primary px-8 py-4 bg-ui-primary text-ui-primary-text rounded-2xl font-bold shadow-lg"
-            >
-              Go to Settings
-            </ActionButton>
-          </div>
-        ) : (
-          view === 'daily' ? <div className="ui-calendar-card">
-            <CalendarHeader title={formatMonth(currentMonth)} onPrevious={() => setCurrentMonth(subMonths(currentMonth, 1))} onNext={() => setCurrentMonth(addMonths(currentMonth, 1))} onToday={() => setCurrentMonth(new Date())} />
-            {renderDaily()}
-          </div> : <div className="ui-calendar-card">{renderWeekly()}</div>
-        )
+      {!user ? (
+        <div className="flex flex-col items-center justify-center py-20 text-center">
+          <h1 className="text-2xl font-bold mb-4 dark:text-white">Calendar</h1>
+          <p className="text-ui-ink/40 mb-8">Please sign in to view your calendar.</p>
+          <ActionButton scope="dailio-calendar"
+            onClick={() => window.location.href = '/settings'}
+            className="ui-button ui-button-primary px-8 py-4 bg-ui-primary text-ui-primary-text rounded-2xl font-bold shadow-lg"
+          >
+            Go to Settings
+          </ActionButton>
+        </div>
+      ) : (
+        <div className="ui-calendar-card">
+          {view === 'daily' && <CalendarHeader title={formatMonth(currentMonth)}
+            onPrevious={() => setCurrentMonth(month => subMonths(month, 1))}
+            onNext={() => setCurrentMonth(month => addMonths(month, 1))}
+            onToday={() => setCurrentMonth(startOfMonth(today))} />}
+          {loading ? <StateFeedback kind="loading" /> : view === 'daily' ? renderDaily() : renderWeekly()}
+        </div>
       )}
 
       <Modal

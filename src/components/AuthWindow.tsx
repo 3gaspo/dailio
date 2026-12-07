@@ -9,7 +9,7 @@ export function AuthWindow() {
   return <AuthShell appName="Dailio" logo="/dailio.svg" modal>
     <AuthForm allowUsername={isDevMode} onResetPassword={auth.resetPassword} onAuthenticate={async (email, password, signUpMode) => {
       await (signUpMode ? auth.signUp(email, password) : auth.signIn(email, password));
-      navigate('/today');
+      navigate('/today', { replace: true });
     }} />
   </AuthShell>;
 }

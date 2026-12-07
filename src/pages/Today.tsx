@@ -26,12 +26,12 @@ interface TopLevelItem {
   id: string;
   type: 'group' | 'habit';
   group?: TaskGroup;
-  groupHabits?: (ComputedHabit & { completed: boolean; isBold?: boolean })[];
-  habit?: ComputedHabit & { completed: boolean; isBold?: boolean };
+  groupHabits?: (ComputedHabit & { completed: boolean })[];
+  habit?: ComputedHabit & { completed: boolean };
 }
 
 function buildTopLevelItems(
-  habits: (ComputedHabit & { completed: boolean; isBold?: boolean })[],
+  habits: (ComputedHabit & { completed: boolean })[],
   taskGroups: TaskGroup[],
   habitOrder?: string[],
   isReorderMode: boolean = false
@@ -40,13 +40,13 @@ function buildTopLevelItems(
   const groupedHabitIds = new Set<string>();
   activeGroups.forEach(g => g.habitIds.forEach(id => groupedHabitIds.add(id)));
 
-  const habitMap = new Map<string, ComputedHabit & { completed: boolean; isBold?: boolean }>();
+  const habitMap = new Map<string, ComputedHabit & { completed: boolean }>();
   habits.forEach(h => habitMap.set(h.id, h));
 
   const groupItems: TopLevelItem[] = activeGroups.map(group => {
     const groupHabits = group.habitIds
       .map(id => habitMap.get(id))
-      .filter((h): h is ComputedHabit & { completed: boolean; isBold?: boolean } => !!h);
+      .filter((h): h is ComputedHabit & { completed: boolean } => !!h);
     return {
       id: group.id,
       type: 'group',
@@ -179,6 +179,10 @@ export const TodayPage: React.FC = () => {
     }
     setLoadError(false);
     setHistoryLoadError(false);
+    if (loadedPeriod !== period) {
+      setUncompletedPrevDailyHabitIds(new Set());
+      setUncompletedPrevWeeklyHabitIds(new Set());
+    }
     try {
       const [h, d, w, settings] = await Promise.all([
         data.getHabits(user.uid),
@@ -237,8 +241,8 @@ export const TodayPage: React.FC = () => {
       // Historical emphasis is secondary; today's tasks are already usable.
       try {
         const [uncompletedDaily, uncompletedWeekly] = await Promise.all([
-          getUncompletedHabitsFromPreviousPeriod(data, user.uid, 'daily', h),
-          getUncompletedHabitsFromPreviousPeriod(data, user.uid, 'weekly', h)
+          getUncompletedHabitsFromPreviousPeriod(data, user.uid, 'daily', h, today),
+          getUncompletedHabitsFromPreviousPeriod(data, user.uid, 'weekly', h, today)
         ]);
         if (version !== loadVersion.current) return;
         setUncompletedPrevDailyHabitIds(uncompletedDaily);
@@ -270,27 +274,27 @@ export const TodayPage: React.FC = () => {
     [weeklyKey, habits, weeklyDoc]
   );
 
-  const dailyHabitsWithBold = useMemo(() => {
+  const dailyHabitsWithCatchUp = useMemo(() => {
     return dailyStats.habits.map(h => ({
       ...h,
-      isBold: uncompletedPrevDailyHabitIds.has(h.id)
+      needsCatchUp: uncompletedPrevDailyHabitIds.has(h.id)
     }));
   }, [dailyStats.habits, uncompletedPrevDailyHabitIds]);
 
-  const weeklyHabitsWithBold = useMemo(() => {
+  const weeklyHabitsWithCatchUp = useMemo(() => {
     return weeklyStats.habits.map(h => ({
       ...h,
-      isBold: uncompletedPrevWeeklyHabitIds.has(h.id)
+      needsCatchUp: uncompletedPrevWeeklyHabitIds.has(h.id)
     }));
   }, [weeklyStats.habits, uncompletedPrevWeeklyHabitIds]);
 
   useEffect(() => {
-    setLocalDailyHabits(dailyHabitsWithBold);
-  }, [dailyHabitsWithBold]);
+    setLocalDailyHabits(dailyHabitsWithCatchUp);
+  }, [dailyHabitsWithCatchUp]);
   
   useEffect(() => {
-    setLocalWeeklyHabits(weeklyHabitsWithBold);
-  }, [weeklyHabitsWithBold]);
+    setLocalWeeklyHabits(weeklyHabitsWithCatchUp);
+  }, [weeklyHabitsWithCatchUp]);
 
   const displayDailyHabits = useMemo(() => {
     if (selectedCategoryId === 'all') return localDailyHabits;

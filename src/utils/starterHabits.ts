@@ -3,6 +3,11 @@ import type { Category, Habit, StarterHabit } from '../types';
 type StarterCategory = 'Hygiene' | 'Sport' | 'Chores' | 'Culture';
 type Suggestion = StarterHabit & { category: StarterCategory };
 
+function optionalActivity(value: string) {
+  const answer = value.trim();
+  return /^(?:n\s*[./]?\s*a\.?|none|no|not applicable|[-–—]+)$/i.test(answer) ? '' : answer;
+}
+
 export const starterHabitKey = (habit: StarterHabit) =>
   `${habit.periodicity}:${habit.name.trim().replace(/\s+/g, ' ').toLowerCase()}`;
 
@@ -27,8 +32,8 @@ export function starterSuggestions(
     { name: 'Do the dishes', periodicity: 'daily', category: 'Chores' },
     { name: 'Clean the house', periodicity: 'weekly', category: 'Chores' },
   ];
-  const sport = answers.sport.trim();
-  const instrument = answers.instrument.trim();
+  const sport = optionalActivity(answers.sport);
+  const instrument = optionalActivity(answers.instrument);
   if (answers.dog) suggestions.push({ name: 'Walk the dog', periodicity: 'daily', category: 'Chores' });
   if (sport) suggestions.push({ name: sport, periodicity: 'weekly', category: 'Sport' });
   if (instrument) suggestions.push({ name: `Practise ${instrument}`, periodicity: 'weekly', category: 'Culture' });

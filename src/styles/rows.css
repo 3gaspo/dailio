@@ -22,6 +22,8 @@
 .habit-actions { display: flex; align-items: center; justify-content: flex-end; width: 48px; }
 .habit-actions .ui-row-action, .task-group-actions .ui-row-action { width: 24px; padding: 4px; }
 .habit-secondary { display: flex; align-items: center; gap: 8px; min-width: 0; margin-top: 4px; padding-inline-start: 40px; }
+.habit-catch-up { background-color: #fffbeb; outline: 1px solid #d97706; outline-offset: -1px; }
+.dark .habit-catch-up { background-color: #2b2117; outline-color: #a66a33; }
 .habit-steps { margin-block: 0; }
 .habit-steps { align-items: flex-start; }
 .habit-step-count { width: 28px; flex: none; line-height: 24px; }

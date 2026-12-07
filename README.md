@@ -35,14 +35,14 @@ Dans le calendrier mensuel, chaque case donne la date complète et, selon la jou
 
 ### Habitudes de démarrage
 
-`Starter habits` s’ouvre dans Today après la fermeture du tutoriel d’accueil, y compris si le compte l’a déjà vu dans ce navigateur. Le dialogue en anglais pose trois questions facultatives sur le chien, le sport et l’instrument de musique.
+`Starter habits` s’ouvre dans Today après le tutoriel automatique de la première connexion suivant l’inscription ou l’entrée en mode invité. Le dialogue en anglais pose trois questions facultatives sur le chien, le sport et l’instrument de musique.
 
 | Fréquence | Suggestions |
 | --- | --- |
 | Daily | `Drink water` (Hygiene), `Stretch` (Sport), `Do the dishes` (Chores) et `Walk the dog` (Chores) si la réponse est Yes. |
 | Weekly | `Clean the house` et `Do the laundry` (Chores), `Read` (Culture), le sport saisi (Sport) et l’instrument sous la forme `Practise guitar` (Culture), selon les réponses. |
 
-Les suggestions sont toutes cochées au départ. L’utilisateur peut en décocher, confirmer avec `Add habits` ou choisir `Skip`. Les suggestions réutilisent les catégories existantes et sont ajoutées sans catégorie si la catégorie prévue est absente. Une habitude déjà enregistrée sous le même nom et à la même fréquence est écartée des suggestions. Les habitudes ajoutées sont modifiables dans Today. L’ajout ou le passage de l’étape est mémorisé avec les données du compte. Une réinitialisation complète permet de recommencer.
+Les suggestions sont toutes cochées au départ. `Add habits` enregistre les habitudes encore cochées. `Skip` passe le questionnaire. Une réponse vide ou une réponse comme `NA` ne génère ni sport ni instrument. Les suggestions réutilisent les catégories existantes et sont ajoutées sans catégorie si la catégorie prévue est absente. Une habitude déjà enregistrée sous le même nom et à la même fréquence est écartée des suggestions. Les habitudes ajoutées sont modifiables dans Today. L’ajout ou le passage de l’étape est mémorisé avec les données du compte.
 
 Les questions et la sélection se trouvent dans [StarterHabitsDialog.tsx](src/components/StarterHabitsDialog.tsx), et les suggestions dans [starterHabits.ts](src/utils/starterHabits.ts).
 
@@ -105,13 +105,15 @@ Dans Firebase Console → Authentication → Templates → Password reset, rense
 | `npm run build` | Exécuter `prebuild` puis générer le site statique dans `dist/` |
 | `npm run preview` | Prévisualiser le dernier build localement |
 
-`npm test` vérifie les règles de complétion et d’absence ainsi que les lectures historiques par plage de jours et de semaines.
+`npm test` vérifie les règles de complétion, d’absence et de rappel, ainsi que les lectures de l’historique.
 
 ## Périodes et chargement
 
 Une période passée sans données saisies est considérée absente automatiquement ; un choix explicite d’absence ou de présence est prioritaire. Les anti-tâches sont considérées accomplies tant que leur comportement à éviter n’est pas signalé.
 
-L’accueil charge les habitudes courantes avant l’accentuation issue de l’historique. Les lectures historiques sont regroupées par plage de périodes. Le calendrier, les statistiques et les paramètres sont chargés à la demande.
+L’accueil charge les habitudes courantes avant les rappels `Catch up`. Un contour ambre signale les habitudes à rattraper et les groupes fermés qui en contiennent. Au quotidien, seules les habitudes déjà en place et manquées la veille peuvent être signalées. Une absence déclarée ou automatique coupe le rappel au lendemain. Le rappel hebdomadaire utilise la dernière semaine active. Le repère disparaît une fois l’habitude cochée.
+
+Le calendrier lit d’un coup les périodes visibles du mois, y compris les jours adjacents, ou les semaines de l’année. Il conserve les habitudes chargées lors de la navigation du calendrier et utilise les catégories déjà chargées par l’application.
 
 Les clés hebdomadaires utilisent l’année ISO : le 29 décembre 2025 appartient à `2026-W01`. Les anciennes clés écrites avec une année incorrecte sont conservées ; aucune migration automatique n’est effectuée, car une même clé peut déjà contenir des saisies de deux semaines différentes. Une reprise de ces données nécessite une sauvegarde et une vérification des collisions.
 

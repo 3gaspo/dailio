@@ -17,12 +17,15 @@ const items = [
 ];
 
 export function Layout({ children }: { children: ReactNode }) {
-  const { user, loadError } = useApp();
+  const { user, loading, loadError } = useApp();
+  if (!user && !loadError) {
+    return <ScreenBoundary><Suspense fallback={<StateFeedback kind="loading" />}><AuthWindow /></Suspense></ScreenBoundary>;
+  }
+
   return (
-    <TutorialProvider appName="Dailio" accountId={user?.uid ?? null} homePath="/today" ready={!loadError} pages={tutorialPages}>
+    <TutorialProvider appName="Dailio" accountId={user?.uid ?? null} homePath="/today" ready={!loading && !loadError} pages={tutorialPages}>
       <div className="app-shell bg-ui-page text-ui-text font-sans transition-colors duration-300">
-        {!user && <ScreenBoundary><Suspense fallback={<StateFeedback kind="loading" />}><AuthWindow /></Suspense></ScreenBoundary>}
-        <main className="app-page">{loadError ? <DataLoadError /> : children}</main>
+        <main className="app-page">{loadError ? <DataLoadError /> : loading ? <StateFeedback kind="loading" /> : children}</main>
         <BottomNavigation items={items} />
       </div>
     </TutorialProvider>
