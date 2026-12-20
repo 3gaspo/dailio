@@ -9,11 +9,12 @@ Les icônes utilisent un canevas de 512 × 512, un fond noir opaque et des forme
 ## Fonctionnalités
 
 - Habitudes quotidiennes ou hebdomadaires, tâches ponctuelles et anti-tâches à éviter.
+- Listes d’habitudes nommées pour passer d’une routine à une autre dans Today.
 - Catégories colorées, filtre par catégorie, groupes et réorganisation des habitudes.
 - De 1 à 10 sous-étapes par habitude, au quotidien comme à la semaine. Pour un objectif de cinq verres d’eau, par exemple, régler cinq sous-étapes et cocher une case par verre. Après la première validation d’une habitude hebdomadaire ordinaire sans sous-étapes, `+1` permet de compter les réalisations supplémentaires.
 - Calendrier mensuel des journées et vue annuelle des semaines, avec édition des périodes et gestion des absences.
 - Objectifs quotidiens et hebdomadaires, ratios de complétion et statistiques.
-- Export CSV des compteurs quotidiens et hebdomadaires depuis le début de l’année courante.
+- Export CSV des compteurs quotidiens et hebdomadaires depuis le début de l’année courante. Deux requêtes en parallèle chargent les jours et les semaines ISO. En cas d’échec, `Retry` relance l’export sans recharger la page.
 - Thèmes clair et sombre persistants, connexion locale ou Firebase.
 
 ## Écrans
@@ -109,7 +110,13 @@ Dans Firebase Console → Authentication → Templates → Password reset, rense
 
 ## Périodes et chargement
 
-Une période passée sans données saisies est considérée absente automatiquement ; un choix explicite d’absence ou de présence est prioritaire. Les anti-tâches sont considérées accomplies tant que leur comportement à éviter n’est pas signalé.
+Dans Today, le sélecteur au-dessus des catégories change la liste active. Le bouton `Add list` crée et active une liste vide. Le bouton d’ajout habituel enregistre les nouvelles habitudes dans la liste active. Les habitudes déjà en place appartiennent à `Default`.
+
+La liste active est reconduite chaque jour. Une bascule efface les coches et compteurs du jour et de la semaine en cours, même en revenant à la liste précédente. Les tâches ponctuelles restent attachées à leur jour ou à leur semaine. Le calendrier, les statistiques et l’export calculent les habitudes quotidiennes avec la liste retenue chaque jour. Le score des habitudes hebdomadaires utilise la dernière liste de la semaine.
+
+Dans Statistics, la vue Daily peut regrouper la courbe par semaine. Chaque point est la moyenne des taux quotidiens de la semaine ISO. Les moyennes annuelles, y compris par catégorie, donnent le même poids à chaque jour ou semaine terminé qui comporte des tâches dans le périmètre choisi. Les périodes absentes sont exclues.
+
+Une période passée sans données saisies est considérée absente automatiquement. Un choix explicite d’absence ou de présence est prioritaire. Pour une anti-tâche à plusieurs étapes, chaque case représente un écart. Avec un seuil de trois, le point est acquis de zéro à deux écarts et perdu au troisième. Today, Calendar, les statistiques et les rappels utilisent la même règle. Lors de la lecture des anciennes saisies, un compteur positif prévaut sur une coche contradictoire. Un échec explicite sans compteur positif reste un échec.
 
 L’accueil charge les habitudes courantes avant les rappels `Catch up`. Un contour ambre signale les habitudes à rattraper et les groupes fermés qui en contiennent. Au quotidien, seules les habitudes déjà en place et manquées la veille peuvent être signalées. Une absence déclarée ou automatique coupe le rappel au lendemain. Le rappel hebdomadaire utilise la dernière semaine active. Le repère disparaît une fois l’habitude cochée.
 
@@ -119,7 +126,7 @@ Les clés hebdomadaires utilisent l’année ISO : le 29 décembre 2025 appartie
 
 ## Chargement et données initiales
 
-Dans Today, la complétion d’un groupe s’affiche après confirmation de l’enregistrement. En cas d’échec, `Retry` reprend la même action à partir de l’état enregistré.
+Dans Today, la case d’un groupe et la réorganisation de ses membres respectent le filtre de catégorie. Les habitudes masquées gardent leur place et leurs compteurs. Compléter un groupe partiellement réalisé préserve les répétitions déjà enregistrées. La complétion s’affiche après confirmation de l’enregistrement. En cas d’échec, `Retry` reprend la même action à partir de l’état enregistré.
 
 Un échec de lecture affiche un message bref avec la commande `Reload page`, sans présenter une fausse liste vide. Le rechargement relance la lecture des données existantes. Les échecs d'enregistrement conservent leurs messages et parcours de nouvelle tentative dans le formulaire ou l'action concernés.
 
@@ -127,6 +134,10 @@ Les catégories par défaut sont ajoutées à la première connexion. Les suppre
 
 
 L’accueil se réactualise à minuit local et au retour dans l’onglet. Les commandes attendent le chargement des nouvelles périodes avant d’enregistrer ; les journées et semaines précédentes restent distinctes.
+
+## Modifications simultanées et conversions
+
+Today et Calendar [comparent les modifications par habitude](src/utils/periodChanges.ts). La coche, le compteur et l’état ignoré restent liés. Une conversion vers une tâche ponctuelle conserve la définition récurrente pour les périodes antérieures. Le fournisseur vérifie la liste et enregistre la conversion en une transaction Firestore. En local, il restaure les clés déjà écrites si une écriture échoue. Voir les [tests de conversion et de concurrence](tests/period-changes.test.ts).
 
 ## Interface partagée
 

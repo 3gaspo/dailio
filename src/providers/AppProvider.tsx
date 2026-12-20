@@ -2,7 +2,7 @@ import { isGuestSession } from '@3gaspo/app-ui/guestSession';
 import { DataLoadError, StateFeedback } from '../components/StateFeedback';
 import { DEFAULT_THEME } from '@3gaspo/app-ui/themePreference';
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import { AuthProvider, Category, DataProvider, StarterHabit, User, UserSettings } from '../types';
+import { AuthProvider, Category, DataProvider, HabitListSelection, Periodicity, StarterHabit, User, UserSettings } from '../types';
 import { LocalAuthProvider } from './LocalAuthProvider';
 import { LocalDataProvider } from './LocalDataProvider';
 import { FirebaseAuthProvider } from './FirebaseAuthProvider';
@@ -16,6 +16,7 @@ interface AppContextType {
   settings: UserSettings;
   updateSettings: (settings: Partial<UserSettings>) => Promise<void>;
   completeStarterHabits: (selected: readonly StarterHabit[]) => Promise<void>;
+  selectHabitList: (day: string, selection: HabitListSelection, expectedRevisions: Record<Periodicity, number>) => ReturnType<DataProvider['selectHabitList']>;
   refreshCategories: () => Promise<void>;
   isDevMode: boolean;
   loading: boolean;
@@ -67,10 +68,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (error) {
       console.error('Failed to save settings:', error);
       if (version === settingsVersion.current) {
-        setState(prev => prev?.user?.uid === user.uid ? { ...prev, settings: previous } : prev);
+        const reverted = Object.fromEntries(Object.keys(newSettings).map(key => [key, previous[key as keyof UserSettings]]));
+        setState(prev => prev?.user?.uid === user.uid ? { ...prev, settings: { ...prev.settings, ...reverted } } : prev);
         setSettingsError('Save failed');
       }
     }
+  };
+
+  const selectHabitList: AppContextType['selectHabitList'] = async (day, selection, expectedRevisions) => {
+    if (!state?.user) throw new Error('Sign in to change lists.');
+    const { user, data } = state;
+    const result = await data.selectHabitList(user.uid, day, selection, expectedRevisions);
+    setState(prev => prev?.user?.uid === user.uid
+      ? { ...prev, settings: { ...prev.settings, habitLists: result.config } }
+      : prev);
+    return result;
   };
 
   const completeStarterHabits = async (selected: readonly StarterHabit[]) => {
@@ -134,7 +146,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   if (!state) return <div className="app-page">{loadError ? <DataLoadError /> : <StateFeedback kind="loading" />}</div>;
 
   return (
-    <AppContext.Provider value={{ ...state, refreshCategories, updateSettings, completeStarterHabits, settingsError, loadError, reportLoadError }}>
+    <AppContext.Provider value={{ ...state, refreshCategories, updateSettings, completeStarterHabits, selectHabitList, settingsError, loadError, reportLoadError }}>
       {children}
     </AppContext.Provider>
   );

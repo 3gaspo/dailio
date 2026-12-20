@@ -2,6 +2,24 @@ import { Timestamp } from 'firebase/firestore';
 
 export type Periodicity = 'daily' | 'weekly';
 
+export interface HabitList {
+  id: string;
+  name: string;
+}
+
+export interface HabitListConfig {
+  lists: HabitList[];
+  changes: { day: string; listId: string }[];
+}
+
+export type HabitListSelection = { listId: string } | { name: string };
+
+export interface HabitListChangeResult {
+  config: HabitListConfig;
+  dayDoc: PeriodDoc;
+  weekDoc: PeriodDoc;
+}
+
 export interface Category {
   id: string;
   name: string;
@@ -10,6 +28,7 @@ export interface Category {
 
 export interface Habit {
   id: string;
+  habitListId?: string;
   name: string;
   periodicity: Periodicity;
   createdAt: Date | Timestamp;
@@ -32,6 +51,7 @@ export interface OneOffHabit {
 
 export interface TaskGroup {
   id: string;
+  habitListId?: string;
   name: string;
   habitIds: string[];
   periodicity: Periodicity;
@@ -39,6 +59,8 @@ export interface TaskGroup {
 
 export interface PeriodDoc {
   done: Record<string, boolean>;
+  habitListId?: string;
+  habitListRevision?: number;
   subDone?: Record<string, number>;
   skippedHabitIds: string[];
   oneOffHabits: OneOffHabit[];
@@ -70,13 +92,32 @@ export interface UserSettings {
   theme?: 'light' | 'dark';
   categoriesInitialized?: boolean;
   starterHabitsHandled?: boolean;
+  habitLists?: HabitListConfig;
   defaultDailyHabitOrder?: string[];
   defaultDailyTaskGroups?: TaskGroup[];
   defaultWeeklyHabitOrder?: string[];
   defaultWeeklyTaskGroups?: TaskGroup[];
 }
 
+export type HabitConversion = ({
+  kind?: 'toOneOff';
+  original: Habit;
+} | {
+  kind: 'toRecurring' | 'moveOneOff';
+  original: OneOffHabit & { periodicity: Periodicity };
+  habitListId: string;
+}) & {
+  replacement: OneOffHabit;
+  sourceKey: string;
+  sourceRevision: number;
+  target: Periodicity;
+  targetKey: string;
+  targetRevision: number;
+  todayOnly?: boolean;
+}
+
 export interface DataProvider {
+  convertHabit: (uid: string, change: HabitConversion) => Promise<void>;
   // Habits
   getHabits: (uid: string) => Promise<Habit[]>;
   addHabit: (uid: string, habit: Omit<Habit, 'id'>) => Promise<string>;
@@ -89,7 +130,8 @@ export interface DataProvider {
   // Period Docs
   getPeriodDoc: (uid: string, periodicity: Periodicity, periodKey: string) => Promise<PeriodDoc | null>;
   getPeriodDocs: (uid: string, periodicity: Periodicity, startKey: string, endKey: string) => Promise<Record<string, PeriodDoc>>;
-  updatePeriodDoc: (uid: string, periodicity: Periodicity, periodKey: string, data: Partial<PeriodDoc>) => Promise<void>;
+  updatePeriodDoc: (uid: string, periodicity: Periodicity, periodKey: string, data: Partial<PeriodDoc>, expectedRevision?: number, base?: PeriodDoc | null) => Promise<void>;
+  selectHabitList: (uid: string, day: string, selection: HabitListSelection, expectedRevisions: Record<Periodicity, number>) => Promise<HabitListChangeResult>;
   
   // Settings
   getSettings: (uid: string) => Promise<UserSettings>;

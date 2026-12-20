@@ -4,17 +4,18 @@ export const featureGuide = [
   {
     title: 'Daily, weekly and one-off tasks',
     entries: [
+      { title: 'Habit lists', text: 'Create a named list above the category filter in Today, then add its daily and weekly habits. The active list carries over tomorrow. Switching clears today’s daily checks and this week’s checks.' },
       { title: 'Daily and weekly habits', text: 'Use the add button on Today. Daily habits get a new checklist each day. Weekly habits use the same checklist from Monday to Sunday, with fresh progress each Monday.' },
       { title: 'One-off tasks', text: 'Enable One-off task when adding something that only needs to be done today or this week. Use the Daily or Weekly option to choose which period it belongs to.' },
       { title: 'Checklist and counters', text: 'Tick a habit when you finish it. A habit can require up to ten steps. Weekly tasks without multiple steps can count each repetition. The counter lets you add or undo a repetition.' },
       { title: 'Catch up', text: 'An amber outline highlights an unfinished habit from yesterday or the last active week. An outlined closed group contains habits to catch up. A day marked absent clears the daily reminder for the next day.' },
-      { title: 'Anti-tasks', text: 'Use an anti-task for something you want to avoid. It starts complete on active days or weeks. Record it if you slip, or set a threshold with multiple steps.' },
+      { title: 'Anti-tasks', text: 'An anti-task starts complete. Each step records one slip. With a threshold of three, you keep the point until the third slip. Undoing that slip restores the point.' },
     ],
   },
   {
     title: 'Organise and edit habits',
     entries: [
-      { title: 'Categories and groups', text: 'Give habits coloured categories and filter Today by category. Group habits in each period to collect things you usually do together, and use the reorder control to arrange them.' },
+      { title: 'Categories and groups', text: 'Give habits coloured categories and group habits you do together. When you filter Today by category, the group checkbox and reordering within a group affect only the visible habits.' },
       { title: 'Skip or remove', text: 'Skip a recurring habit for the current period or remove it from that period onward while keeping earlier results. Removing a one-off task applies only to that day or week.' },
       { title: 'Edit your routine', text: 'Update the name, category, steps or other options from the habit’s edit action. Today shows the current day and week at the same time.' },
     ],
@@ -32,7 +33,7 @@ export const featureGuide = [
     title: 'Statistics and goals',
     entries: [
       { title: 'Completion rate', text: 'Each completed habit counts as one point. A weekly task with a repetition counter can earn more than one. A multi-step habit earns one point when all required steps are complete. Absent periods are excluded from progress averages.', formula: 'Completion rate = completion points ÷ tasks due' },
-      { title: 'Compare progress', text: 'Switch between daily and weekly statistics, follow your success rate over time and compare rates and task counts by category. The current rate is compared with its matching goal.' },
+      { title: 'Compare progress', text: 'Weekly habits are scored using the last list active that week. In the Daily chart, By week averages the day rates using the list active on each day. Annual rates and category rates give each completed period with tasks equal weight.' },
       { title: 'Choose your goals', text: 'Set separate daily and weekly objectives in Settings. These determine the progress targets and the Calendar’s amber and red states.' },
     ],
   },

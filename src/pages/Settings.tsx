@@ -1,6 +1,7 @@
 import { GuestAccount } from '@3gaspo/app-ui/GuestAccount';
 import { isGuestSession } from '@3gaspo/app-ui/guestSession';
 import { ActionButton } from '@3gaspo/app-ui/ActionButton';
+import { ACTIONS } from '@3gaspo/app-ui/labels';
 import { SettingsDisclosure } from '@3gaspo/app-ui/SettingsDisclosure';
 import { HelpSection } from '@3gaspo/app-ui/Tutorial';
 import { featureGuide } from '../featureGuide';
@@ -13,14 +14,28 @@ import React, { useState } from 'react';
 import { useApp } from '../providers/AppProvider';
 import { motion } from 'motion/react';
 import { LogOut, Download, RotateCcw, User, Mail, Lock, Eye, EyeOff, Trash2, History, Heart, Palette } from 'lucide-react';
-import { getDailyKey, getWeeklyKey } from '../utils/dateUtils';
-import { computePeriodStats } from '../utils/habitLogic';
-import { startOfYear, eachDayOfInterval } from 'date-fns';
+import { getDailyKey } from '../utils/dateUtils';
+import { buildProgressCsv } from '../utils/progressCsv';
 import { Modal } from '../components/Modal';
 import { ResetOption } from '../types';
 import { getCategoryColor, getContrastColor, getCategoryDefaultColor } from '../utils/categoryUtils';
 import { CategoryColorPicker } from '../components/CategoryColorPicker';
 import pkg from '../../package.json';
+
+function downloadCsv(content: string, date: Date) {
+  const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
+  const link = document.createElement('a');
+  const url = URL.createObjectURL(blob);
+  try {
+    link.href = url;
+    link.download = `dailio_export_${getDailyKey(date)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+  } finally {
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+}
 
 export const SettingsPage: React.FC = () => {
   const { auth, data, user, isDevMode, categories, refreshCategories, settings, updateSettings, settingsError } = useApp();
@@ -30,6 +45,9 @@ export const SettingsPage: React.FC = () => {
   const [isSignUp, setIsSignUp] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [exportFailed, setExportFailed] = useState(false);
+  const exportError = React.useRef<HTMLParagraphElement>(null);
+  const exportErrorId = React.useId();
   const [isResetModalOpen, setIsResetModalOpen] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
   const [newCategoryColor, setNewCategoryColor] = useState<string | undefined>();
@@ -41,6 +59,10 @@ export const SettingsPage: React.FC = () => {
     setLocalDailyObj(settings.dailyObjective);
     setLocalWeeklyObj(settings.weeklyObjective);
   }, [settings.dailyObjective, settings.weeklyObjective]);
+
+  React.useEffect(() => {
+    if (exportFailed && document.activeElement === document.body) exportError.current?.focus();
+  }, [exportFailed]);
 
   const handleUpdateObjective = async (type: 'daily' | 'weekly', value: number) => {
     if (type === 'daily') {
@@ -123,44 +145,14 @@ export const SettingsPage: React.FC = () => {
 
   const handleExport = async () => {
     if (!user) return;
-    setLoading(true);
-    
-    const habits = await data.getHabits(user.uid);
-    const start = startOfYear(new Date());
+    setExportFailed(false);
     const end = new Date();
-    const days = eachDayOfInterval({ start, end });
-    
-    const rows = [['date', 'to_do_dailies', 'to_do_weeklies', 'done_dailies', 'done_weeklies']];
-    
-    for (const d of days) {
-      const dKey = getDailyKey(d);
-      const wKey = getWeeklyKey(d);
-      
-      const dDoc = await data.getPeriodDoc(user.uid, 'daily', dKey);
-      const wDoc = await data.getPeriodDoc(user.uid, 'weekly', wKey);
-      
-      const dStats = computePeriodStats(dKey, 'daily', habits, dDoc);
-      const wStats = computePeriodStats(wKey, 'weekly', habits, wDoc);
-      
-      rows.push([
-        dKey,
-        dStats.to_do.toString(),
-        wStats.to_do.toString(),
-        dStats.done.toString(),
-        wStats.done.toString()
-      ]);
+    try {
+      const csv = await buildProgressCsv(data, user.uid, end, settings.habitLists);
+      downloadCsv(csv, end);
+    } catch {
+      setExportFailed(true);
     }
-    
-    const csvContent = rows.map(e => e.join(",")).join("\n");
-    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.setAttribute("href", url);
-    link.setAttribute("download", `dailio_export_${getDailyKey()}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    setLoading(false);
   };
 
   if (!user) return null;
@@ -315,18 +307,26 @@ export const SettingsPage: React.FC = () => {
             </div>
           </button>}
 
-          <button
-            onClick={handleExport}
-            disabled={loading}
-            className="ui-setting-action w-full flex items-center justify-between p-6 bg-ui-section rounded-[24px] hover:bg-black/10 dark:hover:bg-white/10 transition-colors group"
-          >
-            <div className="flex items-center gap-4">
-              <div className="p-3 bg-ui-surface rounded-xl text-ui-ink transition-transform">
-                <Download size={20} />
-              </div>
-              <span className="font-bold dark:text-white">Download data as CSV</span>
-            </div>
-          </button>
+          <div className={exportFailed ? 'ui-error flex items-center justify-between gap-3' : undefined}>
+            {exportFailed && (
+              <p ref={exportError} id={exportErrorId} role="alert" tabIndex={-1}>CSV export failed.</p>
+            )}
+            <ActionButton
+              onClick={handleExport}
+              busyLabel="Exporting…"
+              aria-describedby={exportFailed ? exportErrorId : undefined}
+              className={exportFailed ? 'ui-button ui-button-secondary' : 'ui-setting-action w-full flex items-center justify-between p-6 bg-ui-section rounded-[24px] hover:bg-black/10 dark:hover:bg-white/10 transition-colors group'}
+            >
+              {exportFailed ? ACTIONS.retry : (
+                <div className="flex items-center gap-4">
+                  <div className="p-3 bg-ui-surface rounded-xl text-ui-ink transition-transform">
+                    <Download size={20} />
+                  </div>
+                  <span className="font-bold dark:text-white">Download data as CSV</span>
+                </div>
+              )}
+            </ActionButton>
+          </div>
 
           <button
             onClick={() => setIsResetModalOpen(true)}

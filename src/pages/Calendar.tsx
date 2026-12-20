@@ -8,7 +8,8 @@ import { StateFeedback } from '../components/StateFeedback';
 import React, { useEffect, useRef, useState } from 'react';
 import { useApp } from '../providers/AppProvider';
 import { getDailyKey, getWeeklyKey } from '../utils/dateUtils';
-import { computePeriodStats } from '../utils/habitLogic';
+import { getPeriodHabitListId } from '../utils/habitLists';
+import { computePeriodStats, countForCompletion, toggleHabitStep } from '../utils/habitLogic';
 import { DataProvider, Habit, PeriodDoc } from '../types';
 import { Plus, Trash2, Check, Pencil } from 'lucide-react';
 import { Modal } from '../components/Modal';
@@ -71,6 +72,11 @@ export const CalendarPage: React.FC = () => {
     return () => { active = false; };
   }, [data, uid, view, firstKey, lastKey, range, reportLoadError]);
 
+  const writePeriod = async (key: string, update: Partial<PeriodDoc>) => {
+    if (!user) return;
+    await data.updatePeriodDoc(user.uid, view, key, update, periodDocs[key]?.habitListRevision ?? 0, periodDocs[key] ?? null);
+  };
+
   const handleToggle = async (id: string, completed: boolean) => {
     if (!user || !selectedPeriod) return;
     const { key } = selectedPeriod;
@@ -79,15 +85,12 @@ export const CalendarPage: React.FC = () => {
     
     // Sync subDone
     const newSubDone = { ...(doc?.subDone || {}) };
-    const stats = computePeriodStats(key, view, habits, doc || null);
+    const stats = computePeriodStats(key, view, habits, doc || null, undefined, settings.habitLists);
     const habit = stats.habits.find(h => h.id === id);
-    if (habit && habit.multiplicity > 1) {
-      newSubDone[id] = !completed ? habit.multiplicity : 0;
-    } else {
-      newSubDone[id] = !completed ? 1 : 0;
-    }
+    if (!habit) return;
+    newSubDone[id] = countForCompletion(habit, !completed);
 
-    await data.updatePeriodDoc(user.uid, view, key, { done: newDone, subDone: newSubDone });
+    await writePeriod(key, { done: newDone, subDone: newSubDone });
     await refresh.current();
   };
 
@@ -95,7 +98,7 @@ export const CalendarPage: React.FC = () => {
     if (!user || !selectedPeriod) return;
     const { key } = selectedPeriod;
     const doc = periodDocs[key];
-    const stats = computePeriodStats(key, view, habits, doc || null);
+    const stats = computePeriodStats(key, view, habits, doc || null, undefined, settings.habitLists);
     const habit = stats.habits.find(h => h.id === id);
     if (!habit || !habit.completed || habit.multiplicity > 1) return;
 
@@ -105,7 +108,7 @@ export const CalendarPage: React.FC = () => {
     const newDone = { ...(doc?.done || {}), [id]: true };
     const newSubDone = { ...(doc?.subDone || {}), [id]: newCount };
 
-    await data.updatePeriodDoc(user.uid, view, key, { done: newDone, subDone: newSubDone });
+    await writePeriod(key, { done: newDone, subDone: newSubDone });
     await refresh.current();
   };
 
@@ -113,18 +116,15 @@ export const CalendarPage: React.FC = () => {
     if (!user || !selectedPeriod) return;
     const { key } = selectedPeriod;
     const doc = periodDocs[key];
-    const stats = computePeriodStats(key, view, habits, doc || null);
+    const stats = computePeriodStats(key, view, habits, doc || null, undefined, settings.habitLists);
     const habit = stats.habits.find(h => h.id === id);
     if (!habit || habit.multiplicity <= 1) return;
 
-    const currentSubDone = habit.subDone;
-    let newCount = subIndex < currentSubDone ? subIndex : subIndex + 1;
-    const isNowDone = habit.isAntiTask ? (newCount < habit.multiplicity) : (newCount >= habit.multiplicity);
+    const { completed, subDone } = toggleHabitStep(habit, subIndex);
+    const newDone = { ...(doc?.done || {}), [id]: completed };
+    const newSubDone = { ...(doc?.subDone || {}), [id]: subDone };
 
-    const newDone = { ...(doc?.done || {}), [id]: isNowDone };
-    const newSubDone = { ...(doc?.subDone || {}), [id]: newCount };
-
-    await data.updatePeriodDoc(user.uid, view, key, { done: newDone, subDone: newSubDone });
+    await writePeriod(key, { done: newDone, subDone: newSubDone });
     await refresh.current();
   };
 
@@ -132,7 +132,7 @@ export const CalendarPage: React.FC = () => {
     if (!user || !selectedPeriod) return;
     const { key } = selectedPeriod;
     const doc = periodDocs[key];
-    const stats = computePeriodStats(key, view, habits, doc || null);
+    const stats = computePeriodStats(key, view, habits, doc || null, undefined, settings.habitLists);
     const habit = stats.habits.find(h => h.id === id);
     if (!habit || !habit.completed || habit.multiplicity > 1) return;
 
@@ -143,7 +143,7 @@ export const CalendarPage: React.FC = () => {
     const newDone = { ...(doc?.done || {}), [id]: true };
     const newSubDone = { ...(doc?.subDone || {}), [id]: newCount };
 
-    await data.updatePeriodDoc(user.uid, view, key, { done: newDone, subDone: newSubDone });
+    await writePeriod(key, { done: newDone, subDone: newSubDone });
     await refresh.current();
   };
 
@@ -156,7 +156,7 @@ export const CalendarPage: React.FC = () => {
     const newSubDone = { ...(doc?.subDone || {}) };
     delete newDone[id];
     delete newSubDone[id];
-    await data.updatePeriodDoc(user.uid, view, key, { skippedHabitIds: newSkipped, done: newDone, subDone: newSubDone });
+    await writePeriod(key, { skippedHabitIds: newSkipped, done: newDone, subDone: newSubDone });
     await refresh.current();
   };
 
@@ -166,7 +166,7 @@ export const CalendarPage: React.FC = () => {
     const { key } = selectedPeriod;
     const doc = periodDocs[key];
     const newOneOff = { id: Math.random().toString(36).substr(2, 9), name: newOneOffName.trim() };
-    await data.updatePeriodDoc(user.uid, view, key, {
+    await writePeriod(key, {
       oneOffHabits: [...(doc?.oneOffHabits || []), newOneOff]
     });
     setNewOneOffName('');
@@ -182,7 +182,7 @@ export const CalendarPage: React.FC = () => {
     const newSubDone = { ...(doc?.subDone || {}) };
     delete newDone[id];
     delete newSubDone[id];
-    await data.updatePeriodDoc(user.uid, view, key, { oneOffHabits: newOneOffs, done: newDone, subDone: newSubDone });
+    await writePeriod(key, { oneOffHabits: newOneOffs, done: newDone, subDone: newSubDone });
     await refresh.current();
   };
 
@@ -190,6 +190,9 @@ export const CalendarPage: React.FC = () => {
     const rawHabit = !h.isOneOff ? habits.find(habit => habit.id === h.id) : null;
     const resolvedPeriodicity = rawHabit?.periodicity || view;
     setEditingHabit({
+      original: rawHabit, periodKey: selectedPeriod?.key,
+      task: selectedPeriod && periodDocs[selectedPeriod.key]?.oneOffHabits?.find(task => task.id === h.id),
+      revision: selectedPeriod ? periodDocs[selectedPeriod.key]?.habitListRevision ?? 0 : 0,
       id: h.id,
       name: h.name,
       periodicity: resolvedPeriodicity,
@@ -228,22 +231,22 @@ export const CalendarPage: React.FC = () => {
         isAntiTask: newIsAntiTask,
       });
     } else if (!wasOneOff && newIsOneOff) {
-      if (selectedPeriod) {
-        const key = selectedPeriod.key;
-        const currentDoc = periodDocs[key];
-        const newOneOff = {
-          id: habitId,
-          name: trimmedName,
-          categoryId: newCategoryId,
-          multiplicity: newMultiplicity > 1 ? newMultiplicity : undefined,
-          isAntiTask: newIsAntiTask ? true : undefined,
-        };
-        await data.deleteHabit(user.uid, habitId);
-        const existingOneOffs = (currentDoc?.oneOffHabits || []).filter(h => h.id !== habitId);
-        await data.updatePeriodDoc(user.uid, view, key, {
-          oneOffHabits: [newOneOff, ...existingOneOffs]
-        });
+      if (!selectedPeriod || selectedPeriod.key !== editingHabit.periodKey || !editingHabit.original) {
+        throw new Error('The period changed. Reopen this habit.');
       }
+      const key = selectedPeriod.key;
+      const newOneOff = {
+        id: habitId,
+        name: trimmedName,
+        categoryId: newCategoryId,
+        multiplicity: newMultiplicity > 1 ? newMultiplicity : undefined,
+        isAntiTask: newIsAntiTask ? true : undefined,
+      };
+      await data.convertHabit(user.uid, {
+        original: editingHabit.original, replacement: newOneOff,
+        sourceKey: key, sourceRevision: editingHabit.revision,
+        target: view, targetKey: key, targetRevision: editingHabit.revision,
+      });
     } else if (wasOneOff && newIsOneOff) {
       if (selectedPeriod) {
         const key = selectedPeriod.key;
@@ -256,28 +259,30 @@ export const CalendarPage: React.FC = () => {
           isAntiTask: newIsAntiTask ? true : undefined,
         };
         const updatedOneOffs = (currentDoc?.oneOffHabits || []).map(h => h.id === habitId ? updatedOneOff : h);
-        await data.updatePeriodDoc(user.uid, view, key, {
+        await writePeriod(key, {
           oneOffHabits: updatedOneOffs
         });
       }
     } else if (wasOneOff && !newIsOneOff) {
-      if (selectedPeriod) {
-        const key = selectedPeriod.key;
-        const currentDoc = periodDocs[key];
-        const filteredOneOffs = (currentDoc?.oneOffHabits || []).filter(h => h.id !== habitId);
-        await data.updatePeriodDoc(user.uid, view, key, {
-          oneOffHabits: filteredOneOffs
-        });
-        await data.addHabit(user.uid, {
-          name: trimmedName,
-          periodicity: newPeriodicity,
-          createdAt: new Date(),
-          deletedFromPeriodKey: null,
-          categoryId: newCategoryId,
+      if (!selectedPeriod || selectedPeriod.key !== editingHabit.periodKey || !editingHabit.task) {
+        throw new Error('The period changed. Reopen this task.');
+      }
+      const { key, date } = selectedPeriod;
+      const targetKey = newPeriodicity === 'daily' ? getDailyKey(date) : getWeeklyKey(date);
+      const targetRevision = view === newPeriodicity ? editingHabit.revision
+        : (await data.getPeriodDoc(user.uid, newPeriodicity, targetKey))?.habitListRevision ?? 0;
+      await data.convertHabit(user.uid, {
+        kind: 'toRecurring',
+        original: { ...editingHabit.task, periodicity: view },
+        replacement: {
+          id: habitId, name: trimmedName, categoryId: newCategoryId,
           multiplicity: newMultiplicity > 1 ? newMultiplicity : undefined,
           isAntiTask: newIsAntiTask ? true : undefined,
-        });
-      }
+        },
+        habitListId: getPeriodHabitListId(key, view, periodDocs[key] ?? null, settings.habitLists),
+        sourceKey: key, sourceRevision: editingHabit.revision,
+        target: newPeriodicity, targetKey, targetRevision,
+      });
     }
 
     setEditingHabit(null);
@@ -288,9 +293,9 @@ export const CalendarPage: React.FC = () => {
     if (!user || !selectedPeriod) return;
     const { key } = selectedPeriod;
     const doc = periodDocs[key] || null;
-    const stats = computePeriodStats(key, view, habits, doc);
+    const stats = computePeriodStats(key, view, habits, doc, undefined, settings.habitLists);
     const newAbsent = !stats.isAbsent;
-    await data.updatePeriodDoc(user.uid, view, key, { isAbsent: newAbsent });
+    await writePeriod(key, { isAbsent: newAbsent });
     await refresh.current();
   };
 
@@ -305,7 +310,7 @@ export const CalendarPage: React.FC = () => {
         {days.map(d => {
           const key = getDailyKey(d);
           const periodDoc = periodDocs[key] || null;
-          const stats = computePeriodStats(key, 'daily', habits, periodDoc);
+          const stats = computePeriodStats(key, 'daily', habits, periodDoc, undefined, settings.habitLists);
           const isCurrentMonth = isSameMonth(d, currentMonth);
           const isToday = isSameDay(d, today);
           const isPast = isBefore(d, today);
@@ -368,7 +373,7 @@ export const CalendarPage: React.FC = () => {
       <div className="ui-calendar-weeks">
         {weeks.map(w => {
           const key = getWeeklyKey(w);
-          const stats = computePeriodStats(key, 'weekly', habits, periodDocs[key] || null);
+          const stats = computePeriodStats(key, 'weekly', habits, periodDocs[key] || null, undefined, settings.habitLists);
           const isCurrentWeek = isSameWeek(w, today, { weekStartsOn: 1 });
           const isPastWeek = isBefore(w, currentWeekStart);
           const isDone = stats.to_do > 0 && stats.done >= stats.to_do;
@@ -462,7 +467,7 @@ export const CalendarPage: React.FC = () => {
         title={selectedPeriod ? (view === 'daily' ? formatDate(selectedPeriod.date, 'short') : `Week ${getISOWeek(selectedPeriod.date)}, ${getYear(selectedPeriod.date)}`) : ''}
       >
         {selectedPeriod && (() => {
-          const stats = computePeriodStats(selectedPeriod.key, view, habits, periodDocs[selectedPeriod.key] || null);
+          const stats = computePeriodStats(selectedPeriod.key, view, habits, periodDocs[selectedPeriod.key] || null, undefined, settings.habitLists);
           return (
             <div className="space-y-6">
               <div className="flex items-center justify-between p-4 bg-ui-section rounded-2xl">

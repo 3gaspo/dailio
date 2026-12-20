@@ -1,9 +1,12 @@
 import { getFirestore, initializeFirestore, collection, doc, documentId, getDoc, getDocs, setDoc, updateDoc, query, where, deleteDoc, writeBatch, deleteField, runTransaction } from 'firebase/firestore';
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { DataProvider, Habit, PeriodDoc, Periodicity, Category, UserSettings, StarterHabit } from '../types';
+import { DataProvider, Habit, PeriodDoc, Periodicity, Category, UserSettings, StarterHabit, HabitListSelection, HabitConversion } from '../types';
 import { getCategoryDefaultColor } from '../utils/categoryUtils';
 import { DEFAULT_THEME } from '@3gaspo/app-ui/themePreference';
 import { buildStarterHabits } from '../utils/starterHabits';
+import { mergePeriod, prepareConversion } from '../utils/periodChanges';
+import { assertHabitListRevision, prepareHabitListSelection, resetHabitListHistory } from '../utils/habitLists';
+import { getDailyKey, getPeriodStart, getWeeklyKey } from '../utils/dateUtils';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -86,6 +89,32 @@ export class FirestoreDataProvider implements DataProvider {
     });
   }
 
+  async convertHabit(uid: string, change: HabitConversion) {
+    const period = (kind: Periodicity, key: string) =>
+      doc(this.db, 'users', uid, kind === 'daily' ? 'periodDaily' : 'periodWeekly', key);
+    const habit = change.kind === 'toRecurring'
+      ? doc(collection(this.db, 'users', uid, 'habits'))
+      : doc(this.db, 'users', uid, 'habits', change.original.id);
+    const source = period(change.original.periodicity, change.sourceKey);
+    const target = period(change.target, change.targetKey);
+    const settings = doc(this.db, 'users', uid, 'settings', 'general');
+    await runTransaction(this.db, async tx => {
+      const [original, before] = await Promise.all([tx.get(habit), tx.get(source)]);
+      const moved = change.target !== change.original.periodicity;
+      const after = moved ? await tx.get(target) : before;
+      const prefs = moved ? (await tx.get(settings)).data() ?? {} : {};
+      const { destination, previous, defaults, created } = prepareConversion(change, original.data() as Habit | undefined,
+        (before.data() as PeriodDoc) ?? null, (after.data() as PeriodDoc) ?? null, prefs, habit.id);
+      if (created) tx.set(habit, cleanData(created));
+      else if (change.kind !== 'moveOneOff') tx.update(habit, { deletedFromPeriodKey: change.sourceKey });
+      tx.set(target, cleanData(destination));
+      if (previous && defaults) {
+        tx.set(source, cleanData(previous));
+        tx.set(settings, cleanData(defaults), { merge: true });
+      }
+    });
+  }
+
   async updateHabit(uid: string, habitId: string, data: Partial<Habit>): Promise<void> {
     const d = doc(this.db, 'users', uid, 'habits', habitId);
     const updatePayload: any = { ...data };
@@ -117,21 +146,40 @@ export class FirestoreDataProvider implements DataProvider {
     return snap.exists() ? snap.data() as PeriodDoc : null;
   }
 
-  async updatePeriodDoc(uid: string, periodicity: Periodicity, periodKey: string, data: Partial<PeriodDoc>): Promise<void> {
+  async updatePeriodDoc(uid: string, periodicity: Periodicity, periodKey: string, data: Partial<PeriodDoc>, expectedRevision?: number, base?: PeriodDoc | null): Promise<void> {
     const colName = periodicity === 'daily' ? 'periodDaily' : 'periodWeekly';
     const d = doc(this.db, 'users', uid, colName, periodKey);
-    const snap = await getDoc(d);
-    if (snap.exists()) {
-      await updateDoc(d, cleanData({ ...data, updatedAt: new Date() }));
-    } else {
-      await setDoc(d, cleanData({
-        done: {},
-        skippedHabitIds: [],
-        oneOffHabits: [],
-        ...data,
-        updatedAt: new Date()
-      }));
-    }
+    await runTransaction(this.db, async transaction => {
+      const snapshot = await transaction.get(d);
+      const current = snapshot.exists() ? snapshot.data() as PeriodDoc : null;
+      assertHabitListRevision(current, expectedRevision);
+      const update = cleanData({ ...mergePeriod(current, base, data), updatedAt: new Date() });
+      if (snapshot.exists()) transaction.update(d, update);
+      else transaction.set(d, { done: {}, skippedHabitIds: [], oneOffHabits: [], ...update });
+    });
+  }
+
+  async selectHabitList(uid: string, day: string, selection: HabitListSelection, expectedRevisions: Record<Periodicity, number>) {
+    const settings = doc(this.db, 'users', uid, 'settings', 'general');
+    const daily = doc(this.db, 'users', uid, 'periodDaily', day);
+    const weekly = doc(this.db, 'users', uid, 'periodWeekly', getWeeklyKey(getPeriodStart(day, 'daily')));
+    return runTransaction(this.db, async transaction => {
+      const [settingsSnap, daySnap, weekSnap] = await Promise.all([
+        transaction.get(settings), transaction.get(daily), transaction.get(weekly),
+      ]);
+      if (day !== getDailyKey()) throw new Error('The day has changed. Try again.');
+      const dayDoc = daySnap.exists() ? daySnap.data() as PeriodDoc : null;
+      const weekDoc = weekSnap.exists() ? weekSnap.data() as PeriodDoc : null;
+      assertHabitListRevision(dayDoc, expectedRevisions.daily);
+      assertHabitListRevision(weekDoc, expectedRevisions.weekly);
+      const { changed, ...result } = prepareHabitListSelection(day, selection, dayDoc, weekDoc, settingsSnap.data()?.habitLists);
+      if (changed) {
+        transaction.set(settings, { habitLists: result.config }, { merge: true });
+        transaction.set(daily, cleanData(result.dayDoc));
+        transaction.set(weekly, cleanData(result.weekDoc));
+      }
+      return result;
+    });
   }
 
   async getPeriodDocs(uid: string, periodicity: Periodicity, startKey: string, endKey: string): Promise<Record<string, PeriodDoc>> {
@@ -153,6 +201,7 @@ export class FirestoreDataProvider implements DataProvider {
       batch.set(doc(this.db, 'users', uid, 'settings', 'general'), {
         categoriesInitialized: false,
         starterHabitsHandled: false,
+        habitLists: deleteField(),
       }, { merge: true });
     } else {
       // history only: update habits createdAt to "now"
@@ -162,6 +211,12 @@ export class FirestoreDataProvider implements DataProvider {
       habits.forEach(d => {
         batch.update(d.ref, { createdAt: now });
       });
+      const settings = await this.getSettings(uid);
+      if (settings.habitLists) {
+        batch.set(doc(this.db, 'users', uid, 'settings', 'general'), {
+          habitLists: resetHabitListHistory(settings.habitLists, getDailyKey(now)),
+        }, { merge: true });
+      }
     }
     
     const dailies = await getDocs(collection(this.db, 'users', uid, 'periodDaily'));

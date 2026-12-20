@@ -1,25 +1,17 @@
 import { appStorage } from '@3gaspo/app-ui/guestSession';
 import { formatDate, formatPercent, formatNumber } from '@3gaspo/app-ui/formats';
+import { useLocalDay } from '@3gaspo/app-ui/useLocalDay';
 import { StateFeedback } from '../components/StateFeedback';
 import React, { useEffect, useState, useMemo } from 'react';
 import { useApp } from '../providers/AppProvider';
 import { getDailyKey, getWeeklyKey } from '../utils/dateUtils';
 import { computePeriodStats } from '../utils/habitLogic';
-import { Habit, PeriodDoc } from '../types';
+import { Habit, PeriodDoc, Periodicity } from '../types';
+import { getAveragePeriodRate, getCategoryRates, getDailyRatesByWeek, UNCATEGORIZED } from '../utils/statistics';
 import { CategoryDropdown } from '../components/CategoryDropdown';
 import { getCategoryColor } from '../utils/categoryUtils';
 import { motion } from 'motion/react';
-import { 
-  startOfMonth, 
-  eachDayOfInterval, 
-  eachWeekOfInterval, 
-  startOfYear, 
-  subDays, 
-  max, 
-  startOfDay, 
-  isBefore,
-  startOfISOWeek
-} from 'date-fns';
+import { startOfMonth, eachDayOfInterval, eachWeekOfInterval, startOfYear, startOfISOWeek } from 'date-fns';
 import { 
   AreaChart, 
   Area, 
@@ -34,314 +26,55 @@ import {
 
 export const StatisticsPage: React.FC = () => {
   const { user, data, categories, settings, reportLoadError } = useApp();
-  const [view, setView] = useState<'daily' | 'weekly'>(() => {
-    return (appStorage.getItem('dailio_stats_view') as 'daily' | 'weekly') || 'daily';
+
+  const [view, setView] = useState<Periodicity>(() => {
+    return appStorage.getItem('dailio_stats_view') === 'weekly' ? 'weekly' : 'daily';
   });
   const [range, setRange] = useState<'month' | 'year'>('month');
-  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
-  const [categoryRateTimeframe, setCategoryRateTimeframe] = useState<'week' | 'year'>('week');
-  const [habits, setHabits] = useState<Habit[]>([]);
-  const [periodDocs, setPeriodDocs] = useState<Record<string, PeriodDoc>>({});
-  const [loading, setLoading] = useState(true);
+  const [dailyByWeek, setDailyByWeek] = useState(false);
+  const [selectedCategoryId, setSelectedCategoryId] = useState('all');
+  const [categoryRateTimeframe, setCategoryRateTimeframe] = useState<'current' | 'year'>('current');
+  const [loaded, setLoaded] = useState<{ key: string; habits: Habit[]; docs: Record<string, PeriodDoc> } | null>(null);
+  const today = useLocalDay();
+  const keyForDate = view === 'daily' ? getDailyKey : getWeeklyKey;
+  const firstKey = keyForDate(startOfYear(today));
+  const firstReadKey = keyForDate(startOfISOWeek(startOfYear(today)));
+  const lastKey = keyForDate(today);
+  const uid = user?.uid;
+  const requestKey = [uid, view, firstReadKey, lastKey].join(':');
 
   useEffect(() => {
     appStorage.setItem('dailio_stats_view', view);
   }, [view]);
 
-  const fetchData = async () => {
-    if (!user) {
-      setLoading(false);
-      return;
-    }
-    try {
-      const h = await data.getHabits(user.uid);
-      setHabits(h);
-    
-      const docs: Record<string, PeriodDoc> = {};
-      const start = startOfYear(new Date());
-      const end = new Date();
-
-      if (view === 'daily') {
-        const days = eachDayOfInterval({ start, end });
-        await Promise.all(days.map(async d => {
-          const key = getDailyKey(d);
-          const doc = await data.getPeriodDoc(user.uid, 'daily', key);
-          if (doc) docs[key] = doc;
-        }));
-      } else {
-        const weeks = eachWeekOfInterval({ start, end }, { weekStartsOn: 1 });
-        await Promise.all(weeks.map(async w => {
-          const key = getWeeklyKey(w);
-          const doc = await data.getPeriodDoc(user.uid, 'weekly', key);
-          if (doc) docs[key] = doc;
-        }));
-      }
-      setPeriodDocs(docs);
-    } catch (error) { reportLoadError(error); } finally { setLoading(false); }
-  };
-
   useEffect(() => {
-    fetchData();
-  }, [user, view]);
-
-  const currentKey = view === 'daily' ? getDailyKey() : getWeeklyKey();
-  const currentStats = computePeriodStats(currentKey, view, habits, periodDocs[currentKey] || null, selectedCategoryId);
-
-  const getChartData = () => {
-    const today = new Date();
-    const start = range === 'month' ? startOfMonth(today) : startOfYear(today);
-    const end = today; // Always end at today as per request
-    
-    if (view === 'daily') {
-      const days = eachDayOfInterval({ start, end });
-      return days.map(d => {
-        const key = getDailyKey(d);
-        const stats = computePeriodStats(key, 'daily', habits, periodDocs[key] || null, selectedCategoryId);
-        return {
-          name: range === 'month' ? d.getDate().toString() : formatDate(d, 'compact'),
-          ratio: (stats.to_do === 0 || stats.isAbsent) ? 0 : Math.round(stats.ratio * 100),
-          to_do: stats.to_do,
-          isAbsent: stats.isAbsent
-        };
+    if (!uid) return;
+    let active = true;
+    Promise.all([data.getHabits(uid), data.getPeriodDocs(uid, view, firstReadKey, lastKey)])
+      .then(([habits, docs]) => {
+        if (active) setLoaded({ key: requestKey, habits, docs });
+      })
+      .catch(error => {
+        if (active) reportLoadError(error);
       });
-    } else {
-      const weeks = eachWeekOfInterval({ start, end }, { weekStartsOn: 1 });
-      return weeks.map(w => {
-        const key = getWeeklyKey(w);
-        const stats = computePeriodStats(key, 'weekly', habits, periodDocs[key] || null, selectedCategoryId);
-        return {
-          name: `W${key.split('-W')[1]}`,
-          ratio: (stats.to_do === 0 || stats.isAbsent) ? 0 : Math.round(stats.ratio * 100),
-          to_do: stats.to_do,
-          isAbsent: stats.isAbsent
-        };
-      });
-    }
-  };
+    return () => { active = false; };
+  }, [data, uid, view, firstReadKey, lastKey, requestKey, reportLoadError]);
 
-  const chartData = getChartData();
-  const isDarkMode = settings.theme === 'dark';
-  
-  const yearRate = (() => {
-    if (habits.length === 0) return 0;
-
-    // Find the first entry (earliest habit creation)
-    const habitDates = habits.map(h => {
-      return h.createdAt instanceof Date 
-        ? h.createdAt 
-        : (h.createdAt && typeof (h.createdAt as any).toDate === 'function')
-          ? (h.createdAt as any).toDate()
-          : new Date(h.createdAt as any);
+  const periods = useMemo(() => {
+    if (loaded?.key !== requestKey) return [];
+    const interval = { start: startOfISOWeek(startOfYear(today)), end: today };
+    const dates = view === 'daily' ? eachDayOfInterval(interval) : eachWeekOfInterval(interval, { weekStartsOn: 1 });
+    return dates.map(date => {
+      const key = keyForDate(date);
+      const doc = loaded.docs[key] ?? null;
+      const stats = computePeriodStats(key, view, loaded.habits, doc, undefined, settings.habitLists);
+      const filtered = selectedCategoryId === 'all' ? stats
+        : computePeriodStats(key, view, loaded.habits, doc, selectedCategoryId, settings.habitLists);
+      return { date, key, stats, filtered };
     });
-    const firstHabitDate = new Date(Math.min(...habitDates.map(d => d.getTime())));
+  }, [loaded, requestKey, view, today, keyForDate, selectedCategoryId, settings.habitLists]);
 
-    // Period of activity: from max(startOfYear, firstEntry) up until yesterday
-    const start = max([startOfYear(new Date()), startOfDay(firstHabitDate)]);
-    const end = subDays(startOfDay(new Date()), 1);
-
-    if (isBefore(end, start)) return 0;
-
-    let totalRatio = 0;
-    let validPeriods = 0;
-
-    if (view === 'daily') {
-      const days = eachDayOfInterval({ start, end });
-      days.forEach(d => {
-        const key = getDailyKey(d);
-        const stats = computePeriodStats(key, 'daily', habits, periodDocs[key] || null, selectedCategoryId);
-        if (stats.to_do > 0 && !stats.isAbsent) {
-          totalRatio += stats.ratio;
-          validPeriods++;
-        }
-      });
-    } else {
-      const weeks = eachWeekOfInterval({ start, end }, { weekStartsOn: 1 });
-      weeks.forEach(w => {
-        const key = getWeeklyKey(w);
-        const stats = computePeriodStats(key, 'weekly', habits, periodDocs[key] || null, selectedCategoryId);
-        if (stats.to_do > 0 && !stats.isAbsent) {
-          totalRatio += stats.ratio;
-          validPeriods++;
-        }
-      });
-    }
-
-    if (validPeriods === 0) return 0;
-    return Math.round((totalRatio / validPeriods) * 100);
-  })();
-
-  // 1. Compute Category Success Rates (for horizontal histogram)
-  const categorySuccessRates = useMemo(() => {
-    if (habits.length === 0) return [];
-
-    const categoryMap = new Map<string, { id: string; name: string; color: string; to_do: number; done: number }>();
-    
-    categories.filter(cat => cat.name.trim().toLowerCase() !== 'uncategorized').forEach(cat => {
-      categoryMap.set(cat.id, {
-        id: cat.id,
-        name: cat.name,
-        color: getCategoryColor(cat),
-        to_do: 0,
-        done: 0
-      });
-    });
-
-    const uncategorizedKey = 'uncategorized';
-    categoryMap.set(uncategorizedKey, {
-      id: uncategorizedKey,
-      name: 'Uncategorized',
-      color: '#6B7280',
-      to_do: 0,
-      done: 0
-    });
-
-    if (categoryRateTimeframe === 'week') {
-      if (view === 'daily') {
-        // Current day for daily view
-        const key = getDailyKey();
-        const doc = periodDocs[key] || null;
-        const stats = computePeriodStats(key, 'daily', habits, doc);
-        if (!stats.isAbsent) {
-          stats.habits.forEach(h => {
-            const catId = (h.categoryId && categoryMap.has(h.categoryId)) ? h.categoryId : uncategorizedKey;
-            const bucket = categoryMap.get(catId)!;
-            bucket.to_do += 1;
-            if (h.completed) bucket.done += 1;
-          });
-        }
-      } else {
-        // Current week for weekly view
-        const key = getWeeklyKey();
-        const doc = periodDocs[key] || null;
-        const stats = computePeriodStats(key, 'weekly', habits, doc);
-        if (!stats.isAbsent) {
-          stats.habits.forEach(h => {
-            const catId = (h.categoryId && categoryMap.has(h.categoryId)) ? h.categoryId : uncategorizedKey;
-            const bucket = categoryMap.get(catId)!;
-            bucket.to_do += 1;
-            if (h.completed) {
-              if (h.multiplicity <= 1 && !h.isAntiTask) {
-                bucket.done += Math.max(1, h.subDone);
-              } else {
-                bucket.done += 1;
-              }
-            }
-          });
-        }
-      }
-    } else {
-      // Year average across the selected view (daily or weekly tasks)
-      const habitDates = habits.map(h => {
-        return h.createdAt instanceof Date 
-          ? h.createdAt 
-          : (h.createdAt && typeof (h.createdAt as any).toDate === 'function')
-            ? (h.createdAt as any).toDate()
-            : new Date(h.createdAt as any);
-      });
-      const firstHabitDate = habitDates.length > 0 ? new Date(Math.min(...habitDates.map(d => d.getTime()))) : new Date();
-      const start = max([startOfYear(new Date()), startOfDay(firstHabitDate)]);
-      const end = new Date();
-
-      if (!isBefore(end, start)) {
-        if (view === 'daily') {
-          const days = eachDayOfInterval({ start, end });
-          days.forEach(d => {
-            const key = getDailyKey(d);
-            const doc = periodDocs[key] || null;
-            const stats = computePeriodStats(key, 'daily', habits, doc);
-            if (stats.isAbsent) return;
-            stats.habits.forEach(h => {
-              const catId = (h.categoryId && categoryMap.has(h.categoryId)) ? h.categoryId : uncategorizedKey;
-              const bucket = categoryMap.get(catId)!;
-              bucket.to_do += 1;
-              if (h.completed) bucket.done += 1;
-            });
-          });
-        } else {
-          const weeks = eachWeekOfInterval({ start, end }, { weekStartsOn: 1 });
-          weeks.forEach(w => {
-            const key = getWeeklyKey(w);
-            const doc = periodDocs[key] || null;
-            const stats = computePeriodStats(key, 'weekly', habits, doc);
-            if (stats.isAbsent) return;
-            stats.habits.forEach(h => {
-              const catId = (h.categoryId && categoryMap.has(h.categoryId)) ? h.categoryId : uncategorizedKey;
-              const bucket = categoryMap.get(catId)!;
-              bucket.to_do += 1;
-              if (h.completed) {
-                if (h.multiplicity <= 1 && !h.isAntiTask) {
-                  bucket.done += Math.max(1, h.subDone);
-                } else {
-                  bucket.done += 1;
-                }
-              }
-            });
-          });
-        }
-      }
-    }
-
-    const items = Array.from(categoryMap.values()).map(cat => ({
-      ...cat,
-      rate: cat.to_do === 0 ? 0 : Math.round((cat.done / cat.to_do) * 100)
-    }));
-
-    // The virtual fallback is visible only when it contains entries.
-    return items.filter(cat => cat.id !== uncategorizedKey || cat.to_do > 0);
-  }, [habits, categories, periodDocs, view, categoryRateTimeframe]);
-
-  // 2. Compute Task Repartition across categories (for Pie chart)
-  const categoryPieData = useMemo(() => {
-    if (habits.length === 0) return { items: [], total: 0 };
-
-    const categoryMap = new Map<string, { id: string; name: string; color: string; count: number }>();
-    
-    categories.filter(cat => cat.name.trim().toLowerCase() !== 'uncategorized').forEach(cat => {
-      categoryMap.set(cat.id, {
-        id: cat.id,
-        name: cat.name,
-        color: getCategoryColor(cat),
-        count: 0
-      });
-    });
-
-    const uncategorizedKey = 'uncategorized';
-    categoryMap.set(uncategorizedKey, {
-      id: uncategorizedKey,
-      name: 'Uncategorized',
-      color: '#6B7280',
-      count: 0
-    });
-
-    const currentDoc = periodDocs[currentKey] || null;
-    const activeHabits = [
-      ...habits.filter(h => h.periodicity === view && !h.deletedFromPeriodKey),
-      ...(currentDoc?.oneOffHabits || [])
-    ];
-
-    activeHabits.forEach(h => {
-      const catId = (h.categoryId && categoryMap.has(h.categoryId)) ? h.categoryId : uncategorizedKey;
-      const bucket = categoryMap.get(catId)!;
-      bucket.count += 1;
-    });
-
-    const total = activeHabits.length;
-    if (total === 0) return { items: [], total: 0 };
-
-    const items = Array.from(categoryMap.values())
-      .filter(cat => cat.count > 0)
-      .map(cat => ({
-        id: cat.id,
-        name: cat.name,
-        value: cat.count,
-        color: cat.color,
-        percentage: Math.round((cat.count / total) * 100)
-      }));
-
-    return { items, total };
-  }, [habits, categories, periodDocs, currentKey, view]);
-
-  if (loading) return <StateFeedback kind="loading" />;
+  if (user && loaded?.key !== requestKey) return <StateFeedback kind="loading" />;
 
   if (!user) {
     return (
@@ -357,6 +90,57 @@ export const StatisticsPage: React.FC = () => {
       </div>
     );
   }
+
+
+  const current = periods[periods.length - 1];
+  const currentStats = current.filtered;
+  const completedPeriods = periods.filter(period => period.key >= firstKey && period.key < lastKey);
+  const yearRate = Math.round((getAveragePeriodRate(completedPeriods.map(period => period.filtered)) ?? 0) * 100);
+  const rangeStart = range === 'year' ? startOfYear(today) : startOfMonth(today);
+  const chartStart = keyForDate(dailyByWeek && view === 'daily' ? startOfISOWeek(rangeStart) : rangeStart);
+  const chartPeriods = periods.filter(period => period.key >= chartStart);
+  const chartData = view === 'daily' && dailyByWeek
+    ? getDailyRatesByWeek(chartPeriods.map(({ date, filtered }) => ({ date, stats: filtered }))).map(week => ({
+        name: week.key.slice(5),
+        ratio: week.rate === null ? null : Math.round(week.rate * 100),
+        isAbsent: week.isAbsent,
+        hasTasks: week.rate !== null,
+      }))
+    : chartPeriods.map(({ date, key, filtered }) => ({
+        name: view === 'weekly' ? key.slice(5) : range === 'month' ? date.getDate().toString() : formatDate(date, 'compact'),
+        ratio: Math.round(filtered.ratio * 100),
+        isAbsent: filtered.isAbsent,
+        hasTasks: filtered.to_do > 0,
+      }));
+  const isDarkMode = settings.theme === 'dark';
+
+  const categoryIds = new Set<string>(categories.map(category => category.id));
+  const categoryInfo = [
+    ...categories.map(category => ({ id: category.id, name: category.name, color: getCategoryColor(category) })),
+    { id: UNCATEGORIZED, name: 'Uncategorized', color: '#6B7280' },
+  ];
+  const statsForCategories = categoryRateTimeframe === 'year'
+    ? completedPeriods.map(period => period.stats)
+    : [current.stats];
+  const categoryRates = getCategoryRates(statsForCategories, view, categoryIds);
+  const periodUnit = view === 'daily' ? 'day' : 'week';
+  const categorySuccessRates = categoryInfo.flatMap(category => {
+    const totals = categoryRates.get(category.id);
+    if (!totals) return [];
+    const periodAverage = totals.ratioSum / totals.periodCount;
+    return [{ ...category, ...totals, rate: Math.round(periodAverage * 100) }];
+  });
+
+  const distribution = new Map<string, number>();
+  for (const habit of current.stats.habits) {
+    const id = habit.categoryId && categoryIds.has(habit.categoryId) ? habit.categoryId : UNCATEGORIZED;
+    distribution.set(id, (distribution.get(id) ?? 0) + 1);
+  }
+  const distributionTotal = current.stats.habits.length;
+  const distributionItems = categoryInfo.flatMap(category => {
+    const value = distribution.get(category.id);
+    return value ? [{ ...category, value, percentage: Math.round(value / distributionTotal * 100) }] : [];
+  });
 
   return (
     <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} className="pb-16">
@@ -408,7 +192,7 @@ export const StatisticsPage: React.FC = () => {
 
       {/* Time Series Area Chart */}
       <section className="ui-section-card bg-ui-section p-6 rounded-[32px] mb-8">
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-8">
+        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
           <h2 className="text-lg font-bold dark:text-white">Past success rate</h2>
           <div className="ui-segments flex gap-2 bg-ui-section p-1 rounded-xl">
             <button type="button" aria-pressed={range === 'month'}
@@ -425,6 +209,13 @@ export const StatisticsPage: React.FC = () => {
             </button>
           </div>
         </div>
+
+        {view === 'daily' && (
+          <div className="ui-segments mb-4" role="group" aria-label="Chart grouping">
+            <button type="button" className="ui-option" aria-pressed={!dailyByWeek} onClick={() => setDailyByWeek(false)}>By day</button>
+            <button type="button" className="ui-option" aria-pressed={dailyByWeek} onClick={() => setDailyByWeek(true)}>By week</button>
+          </div>
+        )}
 
         <div className="ui-chart h-64 w-full">
           <ResponsiveContainer width="100%" height="100%">
@@ -449,14 +240,15 @@ export const StatisticsPage: React.FC = () => {
                     const data = payload[0].payload;
                     return (
                       <div className="ui-chart-tooltip bg-ui-primary text-ui-primary-text px-3 py-2 rounded-xl text-xs font-bold shadow-lg">
-                        {data.isAbsent ? 'Absent' : `${payload[0].value}%`}
+                        {data.isAbsent ? 'Absent' : data.hasTasks ? `${payload[0].value}%` : 'No tasks'}
                       </div>
                     );
                   }
                   return null;
                 }}
               />
-              <Area isAnimationActive={false}
+            <Area isAnimationActive={false}
+                dot={view === 'daily' && dailyByWeek ? { r: 3 } : false}
                 type="monotone" 
                 dataKey="ratio" 
                 stroke={isDarkMode ? "#fff" : "#000"} 
@@ -474,8 +266,8 @@ export const StatisticsPage: React.FC = () => {
         <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
           <h2 className="text-lg font-bold dark:text-white">Category rates</h2>
           <div className="ui-segments">
-            <button aria-pressed={categoryRateTimeframe === 'week'}
-              onClick={() => setCategoryRateTimeframe('week')}
+            <button aria-pressed={categoryRateTimeframe === 'current'}
+              onClick={() => setCategoryRateTimeframe('current')}
               className="ui-option"
             >
               Current
@@ -505,11 +297,13 @@ export const StatisticsPage: React.FC = () => {
                       {cat.name}
                     </span>
                     <span className="ui-meta text-[10px] text-ui-ink/40 font-medium shrink-0">
-                      ({cat.done}/{cat.to_do})
+                      {categoryRateTimeframe === 'year'
+                        ? `${formatNumber(cat.periodCount)} ${periodUnit}${cat.periodCount === 1 ? '' : 's'}`
+                        : `(${cat.done}/${cat.due})`}
                     </span>
                   </div>
                   <span className="font-bold text-sm text-ui-ink shrink-0 ml-2">
-                    {cat.to_do === 0 ? '-' : formatPercent(cat.rate, 'percent')}
+                    {formatPercent(cat.rate, 'percent')}
                   </span>
                 </div>
 
@@ -517,7 +311,7 @@ export const StatisticsPage: React.FC = () => {
                   <div 
                     className="h-full rounded-full transition-all duration-500 ease-out"
                     style={{ 
-                      width: `${cat.to_do === 0 ? 0 : Math.max(cat.rate, 3)}%`, 
+                      width: `${cat.rate}%`,
                       backgroundColor: cat.color 
                     }} 
                   />
@@ -534,7 +328,7 @@ export const StatisticsPage: React.FC = () => {
           <h2 className="text-lg font-bold dark:text-white">Task distribution</h2>
         </div>
 
-        {categoryPieData.items.length === 0 ? (
+        {distributionItems.length === 0 ? (
           <StateFeedback title="No active tasks" />
         ) : (
           <div className="flex flex-col sm:flex-row items-center gap-6">
@@ -561,7 +355,7 @@ export const StatisticsPage: React.FC = () => {
                     }}
                   />
                   <Pie isAnimationActive={false}
-                    data={categoryPieData.items}
+                    data={distributionItems}
                     dataKey="value"
                     nameKey="name"
                     cx="50%"
@@ -571,20 +365,20 @@ export const StatisticsPage: React.FC = () => {
                     paddingAngle={3}
                     stroke="transparent"
                   >
-                    {categoryPieData.items.map(entry => (
+                    {distributionItems.map(entry => (
                       <Cell key={entry.id} fill={entry.color} />
                     ))}
                   </Pie>
                 </PieChart>
               </ResponsiveContainer>
               <div className="absolute inset-0 flex flex-col items-center justify-center pointer-events-none">
-                <span className="text-2xl font-bold text-ui-ink">{categoryPieData.total}</span>
+                <span className="text-2xl font-bold text-ui-ink">{distributionTotal}</span>
                 <span className="ui-section-title text-[9px] uppercase font-bold tracking-widest text-ui-ink/30">Total</span>
               </div>
             </div>
 
             <div className="ui-chart-legend flex-1 w-full">
-              {categoryPieData.items.map(item => (
+              {distributionItems.map(item => (
                 <div key={item.id} className="flex items-center justify-between text-xs py-1 border-b border-ui-border last:border-0">
                   <div className="flex items-center gap-2 min-w-0">
                     <span 
@@ -609,7 +403,3 @@ export const StatisticsPage: React.FC = () => {
     </motion.div>
   );
 };
-
-function cn(...inputs: any[]) {
-  return inputs.filter(Boolean).join(' ');
-}

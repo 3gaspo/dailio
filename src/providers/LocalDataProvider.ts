@@ -1,8 +1,11 @@
 import { appStorage } from '@3gaspo/app-ui/guestSession';
-import { DataProvider, Habit, PeriodDoc, Periodicity, Category, UserSettings, ResetOption, StarterHabit } from '../types';
+import { DataProvider, Habit, PeriodDoc, Periodicity, Category, UserSettings, ResetOption, StarterHabit, HabitListSelection, HabitConversion } from '../types';
 import { getCategoryDefaultColor } from '../utils/categoryUtils';
 import { DEFAULT_THEME } from '@3gaspo/app-ui/themePreference';
 import { buildStarterHabits } from '../utils/starterHabits';
+import { mergePeriod, prepareConversion } from '../utils/periodChanges';
+import { assertHabitListRevision, prepareHabitListSelection, resetHabitListHistory } from '../utils/habitLists';
+import { getDailyKey, getPeriodStart, getWeeklyKey } from '../utils/dateUtils';
 
 interface HabitStorage {
   habits: Habit[];
@@ -12,6 +15,49 @@ interface HabitStorage {
 const newHabitId = () => Math.random().toString(36).slice(2, 11);
 
 export class LocalDataProvider implements DataProvider {
+  private async withLock<T>(uid: string, operation: () => T): Promise<T> {
+    const locks = globalThis.window?.navigator?.locks;
+    return locks ? locks.request(this.getStorageKey(uid, 'habits'), operation) : operation();
+  }
+
+  async convertHabit(uid: string, change: HabitConversion) {
+    await this.withLock(uid, () => {
+      const storage = this.readHabitStorage(uid);
+      const habit = storage.habits.find(h => h.id === change.original.id);
+      const sourceKey = this.getStorageKey(uid, `period_${change.original.periodicity}_${change.sourceKey}`);
+      const targetKey = this.getStorageKey(uid, `period_${change.target}_${change.targetKey}`);
+      const settingsKey = this.getStorageKey(uid, 'settings');
+      const read = (key: string) => JSON.parse(appStorage.getItem(key) ?? 'null');
+      const settings = this.readSettings(appStorage.getItem(settingsKey));
+      const { destination, previous, defaults, created } = prepareConversion(change, habit, read(sourceKey), read(targetKey),
+        settings, change.kind === 'toRecurring' ? newHabitId() : undefined);
+      const undo = new Map<string, string | null>();
+      const write = (key: string, value: unknown) => {
+        const before = appStorage.getItem(key);
+        appStorage.setItem(key, JSON.stringify(value));
+        undo.set(key, before);
+      };
+      try {
+        write(targetKey, destination);
+        if (previous) {
+          write(sourceKey, previous);
+          write(settingsKey, { ...settings, ...defaults });
+        }
+        // A promoted task gets a fresh ID so a prior recurring definition stays in history.
+        if (created) storage.habits.push(created);
+        else if (change.kind === 'moveOneOff') return;
+        else habit!.deletedFromPeriodKey = change.sourceKey;
+        this.writeHabitStorage(uid, storage);
+      } catch (error) {
+        for (const [key, value] of [...undo].reverse()) {
+          if (value === null) appStorage.removeItem(key);
+          else appStorage.setItem(key, value);
+        }
+        throw error;
+      }
+    });
+  }
+
   private getStorageKey(uid: string, type: string) {
     return `dailio_${uid}_${type}`;
   }
@@ -29,9 +75,11 @@ export class LocalDataProvider implements DataProvider {
   }
 
   async updateSettings(uid: string, settings: Partial<UserSettings>): Promise<void> {
-    const current = this.readSettings(appStorage.getItem(this.getStorageKey(uid, 'settings')));
-    const updated = { ...current, ...settings };
-    appStorage.setItem(this.getStorageKey(uid, 'settings'), JSON.stringify(updated));
+    return this.withLock(uid, () => {
+      const current = this.readSettings(appStorage.getItem(this.getStorageKey(uid, 'settings')));
+      const updated = { ...current, ...settings };
+      appStorage.setItem(this.getStorageKey(uid, 'settings'), JSON.stringify(updated));
+    });
   }
 
   private readHabitStorage(uid: string): HabitStorage {
@@ -49,56 +97,68 @@ export class LocalDataProvider implements DataProvider {
   }
 
   async completeStarterHabits(uid: string, selected: readonly StarterHabit[]): Promise<void> {
-    const state = this.readHabitStorage(uid);
-    if (state.starterHabitsHandled) return;
-    const additions = buildStarterHabits(selected, state.habits).map(habit => ({ ...habit, id: newHabitId() }));
-    // Keep the additions and the dismissal in one storage write.
-    this.writeHabitStorage(uid, { habits: [...state.habits, ...additions], starterHabitsHandled: true });
+    return this.withLock(uid, () => {
+      const state = this.readHabitStorage(uid);
+      if (state.starterHabitsHandled) return;
+      const additions = buildStarterHabits(selected, state.habits).map(habit => ({ ...habit, id: newHabitId() }));
+      // Keep the additions and the dismissal in one storage write.
+      this.writeHabitStorage(uid, { habits: [...state.habits, ...additions], starterHabitsHandled: true });
+    });
   }
 
   async addHabit(uid: string, habit: Omit<Habit, 'id'>): Promise<string> {
-    const state = this.readHabitStorage(uid);
-    const newHabit = { ...habit, id: newHabitId() };
-    state.habits.push(newHabit);
-    this.writeHabitStorage(uid, state);
-    return newHabit.id;
+    return this.withLock(uid, () => {
+      const state = this.readHabitStorage(uid);
+      const newHabit = { ...habit, id: newHabitId() };
+      state.habits.push(newHabit);
+      this.writeHabitStorage(uid, state);
+      return newHabit.id;
+    });
   }
 
   async updateHabit(uid: string, habitId: string, data: Partial<Habit>): Promise<void> {
-    const state = this.readHabitStorage(uid);
-    const { habits } = state;
-    const index = habits.findIndex(h => h.id === habitId);
-    if (index !== -1) {
-      const updated = { ...habits[index], ...data };
-      if (data.categoryId === '' || data.categoryId === undefined || data.categoryId === null) {
-        delete updated.categoryId;
+    return this.withLock(uid, () => {
+      const state = this.readHabitStorage(uid);
+      const { habits } = state;
+      const index = habits.findIndex(h => h.id === habitId);
+      if (index !== -1) {
+        const updated = { ...habits[index], ...data };
+        if (data.categoryId === '' || data.categoryId === undefined || data.categoryId === null) {
+          delete updated.categoryId;
+        }
+        habits[index] = updated;
+        this.writeHabitStorage(uid, state);
       }
-      habits[index] = updated;
-      this.writeHabitStorage(uid, state);
-    }
+    });
   }
 
   async deleteHabit(uid: string, habitId: string): Promise<void> {
-    const state = this.readHabitStorage(uid);
-    this.writeHabitStorage(uid, { ...state, habits: state.habits.filter(h => h.id !== habitId) });
+    return this.withLock(uid, () => {
+      const state = this.readHabitStorage(uid);
+      this.writeHabitStorage(uid, { ...state, habits: state.habits.filter(h => h.id !== habitId) });
+    });
   }
 
   async setHabitDeletedFromPeriodKey(uid: string, habitId: string, periodKey: string): Promise<void> {
-    const state = this.readHabitStorage(uid);
-    const habit = state.habits.find(h => h.id === habitId);
-    if (habit) {
-      habit.deletedFromPeriodKey = periodKey;
-      this.writeHabitStorage(uid, state);
-    }
+    return this.withLock(uid, () => {
+      const state = this.readHabitStorage(uid);
+      const habit = state.habits.find(h => h.id === habitId);
+      if (habit) {
+        habit.deletedFromPeriodKey = periodKey;
+        this.writeHabitStorage(uid, state);
+      }
+    });
   }
 
   async updateHabitOrder(uid: string, habitId: string, order: number): Promise<void> {
-    const state = this.readHabitStorage(uid);
-    const habit = state.habits.find(h => h.id === habitId);
-    if (habit) {
-      habit.order = order;
-      this.writeHabitStorage(uid, state);
-    }
+    return this.withLock(uid, () => {
+      const state = this.readHabitStorage(uid);
+      const habit = state.habits.find(h => h.id === habitId);
+      if (habit) {
+        habit.order = order;
+        this.writeHabitStorage(uid, state);
+      }
+    });
   }
 
   async getPeriodDoc(uid: string, periodicity: Periodicity, periodKey: string): Promise<PeriodDoc | null> {
@@ -107,15 +167,55 @@ export class LocalDataProvider implements DataProvider {
     return data ? JSON.parse(data) : null;
   }
 
-  async updatePeriodDoc(uid: string, periodicity: Periodicity, periodKey: string, data: Partial<PeriodDoc>): Promise<void> {
-    const current = await this.getPeriodDoc(uid, periodicity, periodKey) || {
-      done: {},
-      skippedHabitIds: [],
-      oneOffHabits: [],
-      updatedAt: new Date()
-    };
-    const updated = { ...current, ...data, updatedAt: new Date() };
-    appStorage.setItem(this.getStorageKey(uid, `period_${periodicity}_${periodKey}`), JSON.stringify(updated));
+  async updatePeriodDoc(uid: string, periodicity: Periodicity, periodKey: string, data: Partial<PeriodDoc>, expectedRevision?: number, base?: PeriodDoc | null): Promise<void> {
+    return this.withLock(uid, () => {
+      const key = this.getStorageKey(uid, `period_${periodicity}_${periodKey}`);
+      const stored = appStorage.getItem(key);
+      const existing: PeriodDoc | null = stored ? JSON.parse(stored) : null;
+      assertHabitListRevision(existing, expectedRevision);
+      const current = existing ?? {
+        done: {},
+        skippedHabitIds: [],
+        oneOffHabits: [],
+        updatedAt: new Date()
+      };
+      const updated = { ...current, ...mergePeriod(existing, base, data), updatedAt: new Date() };
+      appStorage.setItem(key, JSON.stringify(updated));
+    });
+  }
+
+  async selectHabitList(uid: string, day: string, selection: HabitListSelection, expectedRevisions: Record<Periodicity, number>) {
+    return this.withLock(uid, () => {
+      if (day !== getDailyKey()) throw new Error('The day has changed. Try again.');
+      const settingsKey = this.getStorageKey(uid, 'settings');
+      const dayKey = this.getStorageKey(uid, `period_daily_${day}`);
+      const weekKey = this.getStorageKey(uid, `period_weekly_${getWeeklyKey(getPeriodStart(day, 'daily'))}`);
+      const settings = this.readSettings(appStorage.getItem(settingsKey));
+      const storedDay = appStorage.getItem(dayKey);
+      const storedWeek = appStorage.getItem(weekKey);
+      const dayDoc: PeriodDoc | null = storedDay ? JSON.parse(storedDay) : null;
+      const weekDoc: PeriodDoc | null = storedWeek ? JSON.parse(storedWeek) : null;
+      assertHabitListRevision(dayDoc, expectedRevisions.daily);
+      assertHabitListRevision(weekDoc, expectedRevisions.weekly);
+      const { changed, ...result } = prepareHabitListSelection(day, selection, dayDoc, weekDoc, settings.habitLists);
+      if (!changed) return result;
+
+      const undo: { key: string; value: string | null }[] = [];
+      try {
+        appStorage.setItem(dayKey, JSON.stringify(result.dayDoc));
+        undo.push({ key: dayKey, value: storedDay });
+        appStorage.setItem(weekKey, JSON.stringify(result.weekDoc));
+        undo.push({ key: weekKey, value: storedWeek });
+        appStorage.setItem(settingsKey, JSON.stringify({ ...settings, habitLists: result.config }));
+      } catch (error) {
+        for (const { key, value } of undo.reverse()) {
+          if (value === null) appStorage.removeItem(key);
+          else appStorage.setItem(key, value);
+        }
+        throw error;
+      }
+      return result;
+    });
   }
 
   async getPeriodDocs(uid: string, periodicity: Periodicity, startKey: string, endKey: string): Promise<Record<string, PeriodDoc>> {
@@ -149,6 +249,12 @@ export class LocalDataProvider implements DataProvider {
     // If history only, we also need to update habit createdAt to "now"
     // so they don't show up as red in the past.
     if (option === 'history') {
+      const settingsKey = this.getStorageKey(uid, 'settings');
+      const settings = this.readSettings(appStorage.getItem(settingsKey));
+      if (settings.habitLists) {
+        const habitLists = resetHabitListHistory(settings.habitLists, getDailyKey());
+        appStorage.setItem(settingsKey, JSON.stringify({ ...settings, habitLists }));
+      }
       const state = this.readHabitStorage(uid);
       const now = new Date();
       state.habits.forEach(h => {

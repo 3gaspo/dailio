@@ -1,6 +1,7 @@
-import { Habit, PeriodDoc, DataProvider } from '../types';
+import type { Habit, OneOffHabit, PeriodDoc, DataProvider, HabitListConfig } from '../types';
 import { getDailyKey, getWeeklyKey, getPeriodStart } from './dateUtils';
 import { startOfDay, startOfISOWeek, subDays, subWeeks } from 'date-fns';
+import { DEFAULT_HABIT_LIST, getPeriodHabitListId } from './habitLists';
 
 export interface ComputedHabit {
   id: string;
@@ -22,11 +23,66 @@ export interface PeriodStats {
   habits: (ComputedHabit & { completed: boolean })[];
 }
 
+export function getCompletionPoints(habit: PeriodStats['habits'][number], periodicity: 'daily' | 'weekly'): number {
+  if (!habit.completed) return 0;
+  if (periodicity === 'weekly' && habit.multiplicity <= 1 && !habit.isAntiTask) {
+    return Math.max(1, habit.subDone);
+  }
+  return 1;
+}
+
+// For multi-step anti-tasks the boxes count slips, not successes.
+function stepProgress(habit: Pick<Habit, 'multiplicity' | 'isAntiTask'>, subDone: number) {
+  const threshold = habit.multiplicity || 1;
+  return { subDone, completed: habit.isAntiTask ? subDone < threshold : subDone >= threshold };
+}
+
+export function toggleHabitStep(habit: ComputedHabit, index: number) {
+  return stepProgress(habit, index < habit.subDone ? index : index + 1);
+}
+
+export function countForCompletion(habit: ComputedHabit, completed: boolean): number {
+  if (habit.isAntiTask && habit.multiplicity > 1) return completed ? 0 : habit.multiplicity;
+  return completed ? habit.multiplicity : 0;
+}
+
+export function toggleGroupChecks(visible: PeriodStats['habits'], doc: PeriodDoc | null) {
+  const completed = !visible.every(h => h.completed);
+  const done = { ...doc?.done };
+  const subDone = { ...doc?.subDone };
+  for (const habit of visible) {
+    // Completing a mixed group must preserve existing repetitions and partial slip counts.
+    if (habit.completed === completed) continue;
+    done[habit.id] = completed;
+    subDone[habit.id] = countForCompletion(habit, completed);
+  }
+  return { done, subDone };
+}
+
+function readProgress(habit: Pick<Habit, 'id' | 'multiplicity' | 'isAntiTask'>, doc: PeriodDoc | null) {
+  const marked = doc?.done?.[habit.id];
+  const count = doc?.subDone?.[habit.id];
+  const multiplicity = habit.multiplicity || 1;
+  if (multiplicity > 1) {
+    if (habit.isAntiTask) {
+      // Older master checkboxes recorded a failure without a positive count.
+      // A positive count is authoritative even if Today saved an inverted flag.
+      if (marked === false && !count) return { completed: false, subDone: 0 };
+      return stepProgress(habit, count ?? 0);
+    }
+    const subDone = count ?? (marked ? multiplicity : 0);
+    return { subDone, completed: marked === true || subDone >= multiplicity };
+  }
+  const completed = habit.isAntiTask ? marked !== false : marked === true;
+  return { completed, subDone: completed ? Math.max(1, count ?? 1) : 0 };
+}
+
 /**
  * Checks if a period doc has any entered data by the user.
  */
 export function hasEnteredData(periodDoc: PeriodDoc | null | undefined): boolean {
   if (!periodDoc) return false;
+  if (periodDoc.habitListRevision) return true;
   if (periodDoc.done && Object.keys(periodDoc.done).length > 0) return true;
   if (periodDoc.subDone && Object.values(periodDoc.subDone).some(v => typeof v === 'number' && v > 0)) return true;
   if (periodDoc.oneOffHabits && periodDoc.oneOffHabits.length > 0) return true;
@@ -74,7 +130,8 @@ export const computePeriodStats = (
   periodicity: 'daily' | 'weekly',
   allHabits: Habit[],
   periodDoc: PeriodDoc | null,
-  categoryId?: string
+  categoryId?: string,
+  listScope?: HabitListConfig | { activeListId: string }
 ): PeriodStats => {
   const isAbsent = isPeriodAbsent(periodDoc, periodKey, periodicity);
   const habits: (ComputedHabit & { completed: boolean })[] = [];
@@ -83,105 +140,34 @@ export const computePeriodStats = (
   // 1. Recurring habits
   const periodStart = getPeriodStart(periodKey, periodicity);
   const skipped = new Set(periodDoc?.skippedHabitIds);
+  const listConfig = listScope && 'changes' in listScope ? listScope : undefined;
+  const activeListId = listScope && 'activeListId' in listScope
+    ? listScope.activeListId
+    : getPeriodHabitListId(periodKey, periodicity, periodDoc, listConfig);
   const recurring = allHabits.filter(h =>
     h.periodicity === periodicity && (!filterCat || h.categoryId === filterCat)
+    && (h.habitListId ?? DEFAULT_HABIT_LIST.id) === activeListId
     && !skipped.has(h.id) && habitExistedInPeriod(h, periodKey, periodStart));
 
-  recurring.forEach(h => {
-    const multiplicity = h.multiplicity || 1;
-    const isAntiTask = !!h.isAntiTask;
-    const isDoneExplicitly = periodDoc?.done?.[h.id];
-    const rawCount = periodDoc?.subDone?.[h.id];
-
-    let completed: boolean;
-    let subDone: number;
-
-    if (isAbsent) {
-      // On an absent day, habits (including anti-tasks) are not active/completed
-      completed = false;
-      subDone = 0;
-    } else if (multiplicity > 1) {
-      if (rawCount !== undefined) {
-        subDone = rawCount;
-        completed = isAntiTask 
-          ? (isDoneExplicitly !== false && subDone < multiplicity) 
-          : (isDoneExplicitly === true || subDone >= multiplicity);
-      } else {
-        completed = isAntiTask 
-          ? (isDoneExplicitly !== false) 
-          : (isDoneExplicitly === true);
-        subDone = completed ? multiplicity : 0;
-      }
-    } else {
-      completed = isAntiTask 
-        ? (isDoneExplicitly !== false) 
-        : (isDoneExplicitly === true);
-      subDone = completed
-        ? (rawCount !== undefined && rawCount > 0 ? rawCount : 1)
-        : 0;
-    }
-
+  function addHabit(habit: OneOffHabit, isOneOff: boolean, order: number) {
+    const progress = isAbsent ? { completed: false, subDone: 0 } : readProgress(habit, periodDoc);
     habits.push({
-      id: h.id,
-      name: h.name,
-      isOneOff: false,
-      categoryId: h.categoryId,
-      multiplicity,
-      subDone,
-      completed,
-      isAntiTask,
-      order: h.order || 0
+      id: habit.id,
+      name: habit.name,
+      isOneOff,
+      categoryId: habit.categoryId,
+      multiplicity: habit.multiplicity || 1,
+      isAntiTask: !!habit.isAntiTask,
+      order,
+      ...progress,
     });
-  });
+  }
+
+  recurring.forEach(h => addHabit(h, false, h.order || 0));
 
   // 2. One-off habits
-  if (periodDoc?.oneOffHabits) {
-    periodDoc.oneOffHabits.forEach(h => {
-      if (filterCat && h.categoryId !== filterCat) return;
-      const multiplicity = h.multiplicity || 1;
-      const isAntiTask = !!h.isAntiTask;
-      const isDoneExplicitly = periodDoc?.done?.[h.id];
-      const rawCount = periodDoc?.subDone?.[h.id];
-
-      let completed: boolean;
-      let subDone: number;
-
-      if (isAbsent) {
-        completed = false;
-        subDone = 0;
-      } else if (multiplicity > 1) {
-        if (rawCount !== undefined) {
-          subDone = rawCount;
-          completed = isAntiTask 
-            ? (isDoneExplicitly !== false && subDone < multiplicity) 
-            : (isDoneExplicitly === true || subDone >= multiplicity);
-        } else {
-          completed = isAntiTask 
-            ? (isDoneExplicitly !== false) 
-            : (isDoneExplicitly === true);
-          subDone = completed ? multiplicity : 0;
-        }
-      } else {
-        completed = isAntiTask 
-          ? (isDoneExplicitly !== false) 
-          : (isDoneExplicitly === true);
-        subDone = completed
-          ? (rawCount !== undefined && rawCount > 0 ? rawCount : 1)
-          : 0;
-      }
-
-      habits.push({
-        id: h.id,
-        name: h.name,
-        isOneOff: true,
-        categoryId: h.categoryId,
-        multiplicity,
-        subDone,
-        completed,
-        isAntiTask,
-        order: 999 // One-offs always at the end by default if no habitOrder
-      });
-    });
+  for (const habit of periodDoc?.oneOffHabits ?? []) {
+    if (!filterCat || habit.categoryId === filterCat) addHabit(habit, true, 999);
   }
 
   // 3. Sort
@@ -207,19 +193,7 @@ export const computePeriodStats = (
   });
 
   const to_do = habits.length;
-  let doneCount = 0;
-  if (!isAbsent) {
-    habits.forEach(h => {
-      if (!h.completed) return;
-      if (periodicity === 'weekly' && h.multiplicity <= 1 && !h.isAntiTask) {
-        // Weekly tasks without multiplicity can be done multiple times, counting as multiple points
-        doneCount += Math.max(1, h.subDone);
-      } else {
-        // Regular tasks and tasks that require multiplicity count only as 1 once fully completed
-        doneCount += 1;
-      }
-    });
-  }
+  const doneCount = isAbsent ? 0 : habits.reduce((total, habit) => total + getCompletionPoints(habit, periodicity), 0);
   const ratio = (to_do === 0 || isAbsent) ? 0 : doneCount / to_do;
 
   return {
@@ -237,7 +211,8 @@ export async function getUncompletedHabitsFromPreviousPeriod(
   uid: string,
   periodicity: 'daily' | 'weekly',
   habits: Habit[],
-  currentDate: Date = new Date()
+  currentDate: Date = new Date(),
+  listConfig?: HabitListConfig
 ): Promise<Set<string>> {
   const relevantHabits = habits.filter(h => h.periodicity === periodicity);
   const uncompletedIds = new Set<string>();
@@ -260,16 +235,12 @@ export async function getUncompletedHabitsFromPreviousPeriod(
 
   const periodStart = getPeriodStart(key, periodicity);
   const skipped = new Set(doc?.skippedHabitIds);
+  const listId = getPeriodHabitListId(key, periodicity, doc, listConfig);
   for (const habit of relevantHabits) {
+    if ((habit.habitListId ?? DEFAULT_HABIT_LIST.id) !== listId) continue;
     if (!habitExistedInPeriod(habit, key, periodStart)) continue;
 
-    const multiplicity = habit.multiplicity || 1;
-    const markedDone = doc?.done?.[habit.id];
-    const count = doc?.subDone?.[habit.id];
-    const completed = habit.isAntiTask
-      ? markedDone !== false && (multiplicity <= 1 || count === undefined || count < multiplicity)
-      : markedDone === true || (multiplicity > 1 && count !== undefined && count >= multiplicity);
-    if (skipped.has(habit.id) || !completed) uncompletedIds.add(habit.id);
+    if (skipped.has(habit.id) || !readProgress(habit, doc).completed) uncompletedIds.add(habit.id);
   }
   return uncompletedIds;
 }

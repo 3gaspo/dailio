@@ -7,8 +7,12 @@ import { StateFeedback, DataLoadError } from '../components/StateFeedback';
 import React, { useEffect, useState, useMemo, useRef, useId } from 'react';
 import { useApp } from '../providers/AppProvider';
 import { getDailyKey, getWeeklyKey } from '../utils/dateUtils';
-import { computePeriodStats, ComputedHabit, getUncompletedHabitsFromPreviousPeriod } from '../utils/habitLogic';
-import { Habit, PeriodDoc, TaskGroup, UserSettings } from '../types';
+import {
+  computePeriodStats, type ComputedHabit, countForCompletion, getUncompletedHabitsFromPreviousPeriod,
+  type PeriodStats, toggleGroupChecks, toggleHabitStep,
+} from '../utils/habitLogic';
+import { Habit, OneOffHabit, HabitListConfig, HabitListSelection, PeriodDoc, Periodicity, TaskGroup, UserSettings } from '../types';
+import { DEFAULT_HABIT_LIST, getActiveHabitList } from '../utils/habitLists';
 import { ArrowUpDown, X, Layers, FolderPlus } from 'lucide-react';
 import { DialogActions } from '../components/Dialog';
 import { FloatingAddButton } from '../components/FloatingAddButton';
@@ -20,13 +24,14 @@ import { TaskGroupRow } from '../components/TaskGroupRow';
 import { HabitRow } from '../components/HabitRow';
 import { EditHabitModal } from '../components/EditHabitModal';
 import { StarterHabitsDialog } from '../components/StarterHabitsDialog';
+import { HabitListPicker } from '../components/HabitListPicker';
 import { cn } from '../utils/cn';
 
 interface TopLevelItem {
   id: string;
   type: 'group' | 'habit';
   group?: TaskGroup;
-  groupHabits?: (ComputedHabit & { completed: boolean })[];
+  groupHabits?: PeriodStats['habits'];
   habit?: ComputedHabit & { completed: boolean };
 }
 
@@ -36,12 +41,10 @@ function buildTopLevelItems(
   habitOrder?: string[],
   isReorderMode: boolean = false
 ): TopLevelItem[] {
-  const activeGroups = taskGroups.filter(g => g.habitIds.length > 0);
+  const habitMap = new Map(habits.map(h => [h.id, h]));
+  const activeGroups = taskGroups.filter(g => g.habitIds.some(id => habitMap.has(id)));
   const groupedHabitIds = new Set<string>();
   activeGroups.forEach(g => g.habitIds.forEach(id => groupedHabitIds.add(id)));
-
-  const habitMap = new Map<string, ComputedHabit & { completed: boolean }>();
-  habits.forEach(h => habitMap.set(h.id, h));
 
   const groupItems: TopLevelItem[] = activeGroups.map(group => {
     const groupHabits = group.habitIds
@@ -101,13 +104,18 @@ function buildTopLevelItems(
 export const TodayPage: React.FC = () => {
   const habitFormId = useId();
   const groupFormId = useId();
-  const { user, data, categories, settings, completeStarterHabits } = useApp();
+  const { user, data, categories, settings, completeStarterHabits, selectHabitList } = useApp();
   const homeTutorialComplete = useHomeTutorialComplete();
   const today = useLocalDay();
   const [loadedPeriod, setLoadedPeriod] = useState('');
   const [habits, setHabits] = useState<Habit[]>([]);
   const [dailyDoc, setDailyDoc] = useState<PeriodDoc | null>(null);
   const [weeklyDoc, setWeeklyDoc] = useState<PeriodDoc | null>(null);
+  const [listConfig, setListConfig] = useState<HabitListConfig | undefined>();
+  // A new period displays the user's defaults before it exists in storage.
+  const placeholders = useRef<Partial<Record<Periodicity, PeriodDoc>>>({});
+  const listWrite = useRef(false);
+  const periodWrites = useRef(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [historyLoadError, setHistoryLoadError] = useState(false);
@@ -125,10 +133,6 @@ export const TodayPage: React.FC = () => {
   const [selectedDailyTaskIds, setSelectedDailyTaskIds] = useState<Set<string>>(new Set());
   const [selectedWeeklyTaskIds, setSelectedWeeklyTaskIds] = useState<Set<string>>(new Set());
 
-  // Task Groups state
-  const [dailyTaskGroups, setDailyTaskGroups] = useState<TaskGroup[]>([]);
-  const [weeklyTaskGroups, setWeeklyTaskGroups] = useState<TaskGroup[]>([]);
-
   // Modal for Group Name
   const [isGroupModalOpen, setIsGroupModalOpen] = useState(false);
   const [groupNameInput, setGroupNameInput] = useState('');
@@ -137,6 +141,10 @@ export const TodayPage: React.FC = () => {
   // Modal for Add Habit / Delete / Edit
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [editingHabit, setEditingHabit] = useState<{
+    original?: Habit;
+    task?: OneOffHabit;
+    period: string;
+    revisions: Record<Periodicity, number>;
     id: string;
     name: string;
     periodicity: 'daily' | 'weekly';
@@ -161,7 +169,12 @@ export const TodayPage: React.FC = () => {
   const dailyKey = getDailyKey(today);
   const weeklyKey = getWeeklyKey(today);
   const period = `${user?.uid}:${dailyKey}:${weeklyKey}`;
+  const activeListId = dailyDoc?.habitListId ?? getActiveHabitList(dailyKey, listConfig);
+  const inActiveList = (entry: { habitListId?: string }) => (entry.habitListId ?? DEFAULT_HABIT_LIST.id) === activeListId;
+  const dailyTaskGroups = (dailyDoc?.taskGroups ?? []).filter(inActiveList);
+  const weeklyTaskGroups = (weeklyDoc?.taskGroups ?? []).filter(inActiveList);
   const assertCurrentPeriod = () => {
+    if (listWrite.current) throw new Error('Wait for the list to finish switching.');
     if (loadedPeriod !== period || dailyKey !== getDailyKey() || weeklyKey !== getWeeklyKey()) {
       window.dispatchEvent(new Event('focus'));
       throw new Error('The day has changed. Try again when loading finishes.');
@@ -171,7 +184,7 @@ export const TodayPage: React.FC = () => {
   const [uncompletedPrevDailyHabitIds, setUncompletedPrevDailyHabitIds] = useState<Set<string>>(new Set());
   const [uncompletedPrevWeeklyHabitIds, setUncompletedPrevWeeklyHabitIds] = useState<Set<string>>(new Set());
 
-  const fetchData = async (initialSettings?: UserSettings) => {
+  const fetchData = async () => {
     const version = ++loadVersion.current;
     if (!user) {
       setLoading(false);
@@ -184,18 +197,22 @@ export const TodayPage: React.FC = () => {
       setUncompletedPrevWeeklyHabitIds(new Set());
     }
     try {
-      const [h, d, w, settings] = await Promise.all([
+      const [h, d, w, readSettings] = await Promise.all([
         data.getHabits(user.uid),
         data.getPeriodDoc(user.uid, 'daily', dailyKey),
         data.getPeriodDoc(user.uid, 'weekly', weeklyKey),
-        initialSettings ?? data.getSettings(user.uid)
+        data.getSettings(user.uid)
       ]);
+      const settings = d?.habitListId && d.habitListId !== getActiveHabitList(dailyKey, readSettings.habitLists)
+        ? await data.getSettings(user.uid)
+        : readSettings;
       if (version !== loadVersion.current) return;
       if (dailyKey !== getDailyKey() || weeklyKey !== getWeeklyKey()) {
         window.dispatchEvent(new Event('focus'));
         return;
       }
       setHabits(h);
+      setListConfig(settings.habitLists);
 
       const loadedDailyGroups = d?.taskGroups ?? settings?.defaultDailyTaskGroups ?? [];
       const loadedDailyOrder = d?.habitOrder ?? settings?.defaultDailyHabitOrder ?? [];
@@ -229,20 +246,19 @@ export const TodayPage: React.FC = () => {
         updatedAt: new Date()
       };
 
+      placeholders.current = { daily: d ? undefined : finalDailyDoc, weekly: w ? undefined : finalWeeklyDoc };
       setDailyDoc(finalDailyDoc);
       setWeeklyDoc(finalWeeklyDoc);
       setLocalDailyHabits([]);
       setLocalWeeklyHabits([]);
-      setDailyTaskGroups(loadedDailyGroups);
-      setWeeklyTaskGroups(loadedWeeklyGroups);
 
       setLoadedPeriod(period);
       setLoading(false);
       // Historical emphasis is secondary; today's tasks are already usable.
       try {
         const [uncompletedDaily, uncompletedWeekly] = await Promise.all([
-          getUncompletedHabitsFromPreviousPeriod(data, user.uid, 'daily', h, today),
-          getUncompletedHabitsFromPreviousPeriod(data, user.uid, 'weekly', h, today)
+          getUncompletedHabitsFromPreviousPeriod(data, user.uid, 'daily', h, today, settings.habitLists),
+          getUncompletedHabitsFromPreviousPeriod(data, user.uid, 'weekly', h, today, settings.habitLists)
         ]);
         if (version !== loadVersion.current) return;
         setUncompletedPrevDailyHabitIds(uncompletedDaily);
@@ -260,19 +276,63 @@ export const TodayPage: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchData(settings);
+    fetchData();
     return () => { loadVersion.current++; };
   }, [user, data, dailyKey, weeklyKey]);
 
+  const writePeriod = async (periodicity: Periodicity, key: string, update: Partial<PeriodDoc>) => {
+    if (!user) return;
+    assertCurrentPeriod();
+    periodWrites.current++;
+    try {
+      const doc = periodicity === 'daily' ? dailyDoc : weeklyDoc;
+      const base = doc === placeholders.current[periodicity] ? null : doc;
+      await data.updatePeriodDoc(user.uid, periodicity, key, update, doc?.habitListRevision ?? 0, base);
+    } finally {
+      periodWrites.current--;
+    }
+  };
+
+  const changeHabitList = async (selection: HabitListSelection) => {
+    assertCurrentPeriod();
+    if (periodWrites.current) throw new Error('Wait for the habit to finish saving, then try again.');
+    listWrite.current = true;
+    const version = loadVersion.current;
+    try {
+      const { config, dayDoc, weekDoc } = await selectHabitList(dailyKey, selection, {
+        daily: dailyDoc?.habitListRevision ?? 0,
+        weekly: weeklyDoc?.habitListRevision ?? 0,
+      });
+      if (dailyKey !== getDailyKey() || version !== loadVersion.current) return;
+      loadVersion.current++;
+      setListConfig(config);
+      setDailyDoc(previous => ({ ...previous, ...dayDoc }));
+      setWeeklyDoc(previous => ({ ...previous, ...weekDoc }));
+      setSelectedCategoryId('all');
+      setIsReorderMode(false);
+      setIsGroupingModeDaily(false);
+      setIsGroupingModeWeekly(false);
+      setSelectedDailyTaskIds(new Set());
+      setSelectedWeeklyTaskIds(new Set());
+    } finally {
+      listWrite.current = false;
+    }
+  };
+
   const dailyStats = useMemo(() => 
-    computePeriodStats(dailyKey, 'daily', habits, dailyDoc),
-    [dailyKey, habits, dailyDoc]
+    computePeriodStats(dailyKey, 'daily', habits, dailyDoc, undefined, { activeListId }),
+    [dailyKey, habits, dailyDoc, activeListId]
   );
   
   const weeklyStats = useMemo(() => 
-    computePeriodStats(weeklyKey, 'weekly', habits, weeklyDoc),
-    [weeklyKey, habits, weeklyDoc]
+    computePeriodStats(weeklyKey, 'weekly', habits, weeklyDoc, undefined, { activeListId }),
+    [weeklyKey, habits, weeklyDoc, activeListId]
   );
+
+  const hasSavedChecks = (doc: PeriodDoc | null, stats: typeof dailyStats) =>
+    Object.values<number>(doc?.subDone ?? {}).some(count => count > 0)
+    || Object.entries(doc?.done ?? {}).some(([id, done]) =>
+      done || stats.habits.some(habit => habit.id === id && habit.isAntiTask));
 
   const dailyHabitsWithCatchUp = useMemo(() => {
     return dailyStats.habits.map(h => ({
@@ -339,23 +399,17 @@ export const TodayPage: React.FC = () => {
     }
 
     const updatePayload: Partial<PeriodDoc> = {
-      taskGroups: groups,
+      taskGroups: [...(doc?.taskGroups ?? []).filter(group => !inActiveList(group)), ...groups],
       habitOrder: finalOrder
     };
 
-    if (periodicity === 'daily') {
-      setDailyTaskGroups(groups);
-      setDailyDoc(prev => prev ? { ...prev, ...updatePayload } : null);
-    } else {
-      setWeeklyTaskGroups(groups);
-      setWeeklyDoc(prev => prev ? { ...prev, ...updatePayload } : null);
-    }
-
-    await data.updatePeriodDoc(user.uid, periodicity, key, updatePayload);
+    await writePeriod(periodicity, key, updatePayload);
+    const setPeriodDoc = periodicity === 'daily' ? setDailyDoc : setWeeklyDoc;
+    setPeriodDoc(previous => previous ? { ...previous, ...updatePayload } : null);
 
     const settingsPayload: Partial<UserSettings> = periodicity === 'daily'
-      ? { defaultDailyTaskGroups: groups, defaultDailyHabitOrder: finalOrder }
-      : { defaultWeeklyTaskGroups: groups, defaultWeeklyHabitOrder: finalOrder };
+      ? { defaultDailyTaskGroups: updatePayload.taskGroups, defaultDailyHabitOrder: finalOrder }
+      : { defaultWeeklyTaskGroups: updatePayload.taskGroups, defaultWeeklyHabitOrder: finalOrder };
 
     await data.updateSettings(user.uid, settingsPayload);
   };
@@ -402,6 +456,7 @@ export const TodayPage: React.FC = () => {
 
     const newGroup: TaskGroup = {
       id: 'group_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+      habitListId: activeListId,
       name: groupNameInput.trim() || 'New Group',
       habitIds: selectedIds,
       periodicity
@@ -427,38 +482,19 @@ export const TodayPage: React.FC = () => {
   };
 
   // --- Task Group Operations ---
-  const handleToggleGroup = async (group: TaskGroup, periodicity: 'daily' | 'weekly') => {
-    if (!user) return;
+  const handleToggleGroup = async (groupHabits: PeriodStats['habits'], periodicity: Periodicity) => {
+    if (!user || !groupHabits.length) return;
     assertCurrentPeriod();
     const key = periodicity === 'daily' ? dailyKey : weeklyKey;
     const doc = periodicity === 'daily' ? dailyDoc : weeklyDoc;
-    const stats = periodicity === 'daily' ? dailyStats : weeklyStats;
-
-    const groupHabits = stats.habits.filter(h => group.habitIds.includes(h.id));
-    if (groupHabits.length === 0) return;
-
-    const isAllDone = groupHabits.every(h => h.completed);
-    const targetCompleted = !isAllDone;
-
-    const newDone = { ...(doc?.done || {}) };
-    const newSubDone = { ...(doc?.subDone || {}) };
-
-    groupHabits.forEach(h => {
-      newDone[h.id] = targetCompleted;
-      if (h.multiplicity > 1) {
-        newSubDone[h.id] = targetCompleted ? h.multiplicity : 0;
-      } else {
-        newSubDone[h.id] = targetCompleted ? 1 : 0;
-      }
-    });
-
-    await data.updatePeriodDoc(user.uid, periodicity, key, { done: newDone, subDone: newSubDone });
+    const checks = toggleGroupChecks(groupHabits, doc);
+    await writePeriod(periodicity, key, checks);
 
     // Retry must see the last confirmed state, and a late save belongs to its original period.
     const currentKey = periodicity === 'daily' ? getDailyKey() : getWeeklyKey();
     if (key !== currentKey) return;
     const setPeriodDoc = periodicity === 'daily' ? setDailyDoc : setWeeklyDoc;
-    setPeriodDoc(prev => prev ? { ...prev, done: newDone, subDone: newSubDone } : null);
+    setPeriodDoc(prev => prev ? { ...prev, ...checks } : null);
   };
 
   const handleUngroup = async (groupId: string, periodicity: 'daily' | 'weekly') => {
@@ -496,7 +532,14 @@ export const TodayPage: React.FC = () => {
     if (!user) return;
     assertCurrentPeriod();
     const currentGroups = periodicity === 'daily' ? dailyTaskGroups : weeklyTaskGroups;
-    const updatedGroups = currentGroups.map(g => g.id === groupId ? { ...g, habitIds: newHabitOrder } : g);
+    // Reorder only the visible slots. A category filter hides the other members.
+    const visible = new Set(newHabitOrder);
+    const updatedGroups = currentGroups.map(group => {
+      if (group.id !== groupId) return group;
+      let next = 0;
+      const habitIds = group.habitIds.map(id => visible.has(id) ? newHabitOrder[next++] : id);
+      return { ...group, habitIds };
+    });
 
     await updateTaskGroupsAndOrderAndSettings(periodicity, updatedGroups);
   };
@@ -513,16 +556,12 @@ export const TodayPage: React.FC = () => {
     const newSubDone = { ...(doc?.subDone || {}) };
     
     const habit = stats.habits.find(h => h.id === id);
-    if (habit && habit.multiplicity > 1) {
-      newSubDone[id] = !current ? habit.multiplicity : 0;
-    } else {
-      // For tasks without multiplicity: checking sets count to 1, unchecking resets to 0
-      newSubDone[id] = !current ? 1 : 0;
-    }
+    if (!habit) return;
+    newSubDone[id] = countForCompletion(habit, !current);
 
     const currentLocalHabits = periodicity === 'daily' ? localDailyHabits : localWeeklyHabits;
     const updatedHabits = currentLocalHabits.map(h => 
-      h.id === id ? { ...h, completed: !current, subDone: !current ? (h.multiplicity > 1 ? h.multiplicity : 1) : 0 } : h
+      h.id === id ? { ...h, completed: !current, subDone: newSubDone[id] } : h
     );
 
     if (periodicity === 'daily') setLocalDailyHabits(updatedHabits);
@@ -536,7 +575,7 @@ export const TodayPage: React.FC = () => {
     else setWeeklyDoc(updateState);
 
     try {
-      await data.updatePeriodDoc(user.uid, periodicity, key, { done: newDone, subDone: newSubDone });
+      await writePeriod(periodicity, key, { done: newDone, subDone: newSubDone });
     } catch (error) {
       await fetchData();
       throw error;
@@ -553,17 +592,13 @@ export const TodayPage: React.FC = () => {
     const habit = stats.habits.find(h => h.id === id);
     if (!habit || habit.multiplicity <= 1) return;
 
-    const currentSubDone = habit.subDone;
-    let newCount = subIndex < currentSubDone ? subIndex : subIndex + 1;
-    
-    const isNowDone = newCount === habit.multiplicity;
-
-    const newDone = { ...(doc?.done || {}), [id]: isNowDone };
-    const newSubDone = { ...(doc?.subDone || {}), [id]: newCount };
+    const progress = toggleHabitStep(habit, subIndex);
+    const newDone = { ...(doc?.done || {}), [id]: progress.completed };
+    const newSubDone = { ...(doc?.subDone || {}), [id]: progress.subDone };
 
     const currentLocalHabits = periodicity === 'daily' ? localDailyHabits : localWeeklyHabits;
     const updatedHabits = currentLocalHabits.map(h => 
-      h.id === id ? { ...h, completed: isNowDone, subDone: newCount } : h
+      h.id === id ? { ...h, ...progress } : h
     );
 
     if (periodicity === 'daily') setLocalDailyHabits(updatedHabits);
@@ -577,7 +612,7 @@ export const TodayPage: React.FC = () => {
     else setWeeklyDoc(updateState);
 
     try {
-      await data.updatePeriodDoc(user.uid, periodicity, key, { done: newDone, subDone: newSubDone });
+      await writePeriod(periodicity, key, { done: newDone, subDone: newSubDone });
     } catch (error) {
       await fetchData();
       throw error;
@@ -613,7 +648,7 @@ export const TodayPage: React.FC = () => {
     setWeeklyDoc(updateState);
 
     try {
-      await data.updatePeriodDoc(user.uid, 'weekly', key, { done: newDone, subDone: newSubDone });
+      await writePeriod('weekly', key, { done: newDone, subDone: newSubDone });
     } catch (error) {
       await fetchData();
       throw error;
@@ -650,7 +685,7 @@ export const TodayPage: React.FC = () => {
     setWeeklyDoc(updateState);
 
     try {
-      await data.updatePeriodDoc(user.uid, 'weekly', key, { done: newDone, subDone: newSubDone });
+      await writePeriod('weekly', key, { done: newDone, subDone: newSubDone });
     } catch (error) {
       await fetchData();
       throw error;
@@ -662,6 +697,8 @@ export const TodayPage: React.FC = () => {
     assertCurrentPeriod();
     const currentGroups = periodicity === 'daily' ? dailyTaskGroups : weeklyTaskGroups;
     const newHabitOrder = newTopLevelItems.map(item => item.id);
+    const doc = periodicity === 'daily' ? dailyDoc : weeklyDoc;
+    newHabitOrder.push(...(doc?.habitOrder ?? []).filter(id => !newHabitOrder.includes(id)));
     await updateTaskGroupsAndOrderAndSettings(periodicity, currentGroups, newHabitOrder);
   };
 
@@ -686,7 +723,7 @@ export const TodayPage: React.FC = () => {
 
       const currentOrder = (doc?.habitOrder || []).filter(hid => hid !== id);
 
-      await data.updatePeriodDoc(user.uid, periodicity, key, { 
+      await writePeriod(periodicity, key, {
         oneOffHabits: newOneOffs, 
         done: newDone, 
         subDone: newSubDone
@@ -740,6 +777,10 @@ export const TodayPage: React.FC = () => {
     const currentGroup = groups.find(g => g.habitIds.includes(habit.id));
 
     setEditingHabit({
+      original: rawHabit ?? undefined,
+      task: (periodicity === 'daily' ? dailyDoc : weeklyDoc)?.oneOffHabits?.find(h => h.id === habit.id),
+      period,
+      revisions: { daily: dailyDoc?.habitListRevision ?? 0, weekly: weeklyDoc?.habitListRevision ?? 0 },
       id: habit.id,
       name: habit.name,
       periodicity: resolvedPeriodicity,
@@ -764,6 +805,7 @@ export const TodayPage: React.FC = () => {
     if (!user || !editingHabit) return;
     assertCurrentPeriod();
 
+    if (editingHabit.period !== period) throw new Error('The day has changed. Reopen this habit.');
     const habitId = editingHabit.id;
     const wasOneOff = editingHabit.isOneOff;
     const wasPeriodicity = editingHabit.periodicity;
@@ -803,6 +845,7 @@ export const TodayPage: React.FC = () => {
         if (updated.groupId === 'new') {
           const createdGroup: TaskGroup = {
             id: 'group_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+            habitListId: activeListId,
             name: updated.newGroupName.trim() || 'New Group',
             habitIds: [habitId],
             periodicity: newPeriodicity
@@ -836,6 +879,7 @@ export const TodayPage: React.FC = () => {
 
           const createdGroup: TaskGroup = {
             id: 'group_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+            habitListId: activeListId,
             name: updated.newGroupName.trim() || 'New Group',
             habitIds: [habitId],
             periodicity: newPeriodicity
@@ -866,9 +910,7 @@ export const TodayPage: React.FC = () => {
         }
       }
     } else if (!wasOneOff && newIsOneOff) {
-      // Converted from recurring to one-off
       const targetKey = newPeriodicity === 'daily' ? dailyKey : weeklyKey;
-      const targetDoc = newPeriodicity === 'daily' ? dailyDoc : weeklyDoc;
 
       const newOneOff = {
         id: habitId,
@@ -878,106 +920,45 @@ export const TodayPage: React.FC = () => {
         isAntiTask: newIsAntiTask ? true : undefined,
       };
 
-      await data.deleteHabit(user.uid, habitId);
-
-      const existingOneOffs = (targetDoc?.oneOffHabits || []).filter(h => h.id !== habitId);
-      await data.updatePeriodDoc(user.uid, newPeriodicity, targetKey, {
-        oneOffHabits: [newOneOff, ...existingOneOffs]
-      });
-
-      if (wasPeriodicity !== newPeriodicity) {
-        const oldGroups = wasPeriodicity === 'daily' ? dailyTaskGroups : weeklyTaskGroups;
-        const updatedOldGroups = oldGroups.map(g => ({
-          ...g,
-          habitIds: g.habitIds.filter(id => id !== habitId)
-        })).filter(g => g.habitIds.length > 0);
-        const oldDoc = wasPeriodicity === 'daily' ? dailyDoc : weeklyDoc;
-        const updatedOldOrder = (oldDoc?.habitOrder || []).filter(id => id !== habitId);
-        await updateTaskGroupsAndOrderAndSettings(wasPeriodicity, updatedOldGroups, updatedOldOrder);
+      if (!editingHabit.original) throw new Error('This habit is no longer available.');
+      periodWrites.current++;
+      try {
+        await data.convertHabit(user.uid, {
+          original: editingHabit.original, replacement: newOneOff, todayOnly: true,
+          sourceKey: wasPeriodicity === 'daily' ? dailyKey : weeklyKey,
+          sourceRevision: editingHabit.revisions[wasPeriodicity],
+          target: newPeriodicity, targetKey, targetRevision: editingHabit.revisions[newPeriodicity],
+        });
+      } finally {
+        periodWrites.current--;
       }
-    } else if (wasOneOff && newIsOneOff) {
-      // One-off stays one-off
-      const updatedOneOff = {
-        id: habitId,
-        name: trimmedName,
-        categoryId: newCategoryId,
+    } else {
+      const replacement = {
+        id: habitId, name: trimmedName, categoryId: newCategoryId,
         multiplicity: newMultiplicity > 1 ? newMultiplicity : undefined,
         isAntiTask: newIsAntiTask ? true : undefined,
       };
-
-      if (wasPeriodicity === newPeriodicity) {
-        const key = newPeriodicity === 'daily' ? dailyKey : weeklyKey;
-        const doc = newPeriodicity === 'daily' ? dailyDoc : weeklyDoc;
-        const updatedOneOffs = (doc?.oneOffHabits || []).map(h => h.id === habitId ? updatedOneOff : h);
-        await data.updatePeriodDoc(user.uid, newPeriodicity, key, {
-          oneOffHabits: updatedOneOffs
-        });
+      const sourceKey = wasPeriodicity === 'daily' ? dailyKey : weeklyKey;
+      if (newIsOneOff && wasPeriodicity === newPeriodicity) {
+        const doc = wasPeriodicity === 'daily' ? dailyDoc : weeklyDoc;
+        const oneOffHabits = (doc?.oneOffHabits || []).map(h => h.id === habitId ? replacement : h);
+        await writePeriod(wasPeriodicity, sourceKey, { oneOffHabits });
       } else {
-        const oldKey = wasPeriodicity === 'daily' ? dailyKey : weeklyKey;
-        const oldDoc = wasPeriodicity === 'daily' ? dailyDoc : weeklyDoc;
-        const targetKey = newPeriodicity === 'daily' ? dailyKey : weeklyKey;
-        const targetDoc = newPeriodicity === 'daily' ? dailyDoc : weeklyDoc;
-
-        const filteredOld = (oldDoc?.oneOffHabits || []).filter(h => h.id !== habitId);
-        await data.updatePeriodDoc(user.uid, wasPeriodicity, oldKey, {
-          oneOffHabits: filteredOld
-        });
-
-        const existingTarget = (targetDoc?.oneOffHabits || []).filter(h => h.id !== habitId);
-        await data.updatePeriodDoc(user.uid, newPeriodicity, targetKey, {
-          oneOffHabits: [updatedOneOff, ...existingTarget]
-        });
-
-        const oldGroups = wasPeriodicity === 'daily' ? dailyTaskGroups : weeklyTaskGroups;
-        const updatedOldGroups = oldGroups.map(g => ({
-          ...g,
-          habitIds: g.habitIds.filter(id => id !== habitId)
-        })).filter(g => g.habitIds.length > 0);
-        const updatedOldOrder = (oldDoc?.habitOrder || []).filter(id => id !== habitId);
-        await updateTaskGroupsAndOrderAndSettings(wasPeriodicity, updatedOldGroups, updatedOldOrder);
-      }
-    } else if (wasOneOff && !newIsOneOff) {
-      // Converted from one-off to recurring
-      const oldKey = wasPeriodicity === 'daily' ? dailyKey : weeklyKey;
-      const oldDoc = wasPeriodicity === 'daily' ? dailyDoc : weeklyDoc;
-
-      const filteredOneOffs = (oldDoc?.oneOffHabits || []).filter(h => h.id !== habitId);
-      await data.updatePeriodDoc(user.uid, wasPeriodicity, oldKey, {
-        oneOffHabits: filteredOneOffs
-      });
-
-      const newHabitId = await data.addHabit(user.uid, {
-        name: trimmedName,
-        periodicity: newPeriodicity,
-        createdAt: new Date(),
-        deletedFromPeriodKey: null,
-        categoryId: newCategoryId,
-        multiplicity: newMultiplicity > 1 ? newMultiplicity : undefined,
-        isAntiTask: newIsAntiTask ? true : undefined,
-      });
-
-      if (oldDoc?.done?.[habitId] !== undefined) {
-        const newDone = { ...(oldDoc.done || {}) };
-        newDone[newHabitId] = newDone[habitId];
-        delete newDone[habitId];
-
-        const newSubDone = { ...(oldDoc.subDone || {}) };
-        if (newSubDone[habitId] !== undefined) {
-          newSubDone[newHabitId] = newSubDone[habitId];
-          delete newSubDone[habitId];
+        if (!editingHabit.task) throw new Error('This task is no longer available.');
+        periodWrites.current++;
+        try {
+          await data.convertHabit(user.uid, {
+            kind: newIsOneOff ? 'moveOneOff' : 'toRecurring',
+            original: { ...editingHabit.task, periodicity: wasPeriodicity }, replacement,
+            habitListId: activeListId, sourceKey, todayOnly: true,
+            sourceRevision: editingHabit.revisions[wasPeriodicity],
+            target: newPeriodicity, targetKey: newPeriodicity === 'daily' ? dailyKey : weeklyKey,
+            targetRevision: editingHabit.revisions[newPeriodicity],
+          });
+        } finally {
+          periodWrites.current--;
         }
-
-        await data.updatePeriodDoc(user.uid, wasPeriodicity, oldKey, {
-          done: newDone,
-          subDone: newSubDone
-        });
       }
-
-      const targetGroups = newPeriodicity === 'daily' ? dailyTaskGroups : weeklyTaskGroups;
-      const targetDoc = newPeriodicity === 'daily' ? dailyDoc : weeklyDoc;
-      let targetOrder = targetDoc?.habitOrder ? [...targetDoc.habitOrder] : [];
-      targetOrder = [newHabitId, ...targetOrder.filter(id => id !== habitId && id !== newHabitId)];
-      await updateTaskGroupsAndOrderAndSettings(newPeriodicity, targetGroups, targetOrder);
     }
 
     setEditingHabit(null);
@@ -1017,7 +998,7 @@ export const TodayPage: React.FC = () => {
         let currentOrder = doc?.habitOrder ? [...doc.habitOrder] : stats.habits.map(h => h.id);
         const newHabitOrder = [newId, ...currentOrder.filter(hid => hid !== newId)];
 
-        await data.updatePeriodDoc(user.uid, newPeriodicity, key, {
+        await writePeriod(newPeriodicity, key, {
           oneOffHabits: [newOneOff, ...(doc?.oneOffHabits || [])],
           habitOrder: newHabitOrder
         });
@@ -1031,7 +1012,8 @@ export const TodayPage: React.FC = () => {
           .filter(h => h.periodicity === newPeriodicity)
           .reduce((min, h) => Math.min(min, h.order ?? 0), 0);
         
-        const habitPayload: any = {
+        const habitPayload: Omit<Habit, 'id'> = {
+          habitListId: activeListId,
           name: newName.trim(),
           periodicity: newPeriodicity,
           createdAt: new Date(),
@@ -1048,7 +1030,7 @@ export const TodayPage: React.FC = () => {
         let currentOrder = doc?.habitOrder ? [...doc.habitOrder] : stats.habits.map(h => h.id);
         const newHabitOrder = [newId, ...currentOrder.filter(hid => hid !== newId)];
         
-        await data.updatePeriodDoc(user.uid, newPeriodicity, key, { habitOrder: newHabitOrder });
+        await writePeriod(newPeriodicity, key, { habitOrder: newHabitOrder });
         await data.updateSettings(user.uid, newPeriodicity === 'daily'
           ? { defaultDailyHabitOrder: newHabitOrder }
           : { defaultWeeklyHabitOrder: newHabitOrder }
@@ -1062,6 +1044,7 @@ export const TodayPage: React.FC = () => {
         if (selectedGroupId === 'new') {
           const createdGroup: TaskGroup = {
             id: 'group_' + Date.now() + '_' + Math.random().toString(36).substring(2, 6),
+            habitListId: activeListId,
             name: newGroupName.trim() || 'New Group',
             habitIds: [createdHabitId],
             periodicity: newPeriodicity
@@ -1120,6 +1103,12 @@ export const TodayPage: React.FC = () => {
         <h1 className="app-brand-title">Dailio</h1>
       </header>
       {historyLoadError && <DataLoadError />}
+      <HabitListPicker
+        lists={listConfig?.lists ?? []}
+        activeListId={activeListId}
+        hasChecks={hasSavedChecks(dailyDoc, dailyStats) || hasSavedChecks(weeklyDoc, weeklyStats)}
+        onChange={changeHabitList}
+      />
       {/* Category Filter */}
       {categories.length > 0 && (
         <div className="mb-8">
@@ -1239,7 +1228,7 @@ export const TodayPage: React.FC = () => {
                   categories={categories}
                   isReorderMode={isReorderMode}
                   isGroupingMode={isGroupingModeDaily}
-                  onToggleGroup={() => handleToggleGroup(item.group!, 'daily')}
+                  onToggleGroup={() => handleToggleGroup(item.groupHabits!, 'daily')}
                   onToggleHabit={(id, isOneOff, current) => handleToggle(id, 'daily', current)}
                   onSubToggleHabit={(id, isOneOff, idx) => handleSubToggle(id, 'daily', idx)}
                   onDeleteHabit={(id, name, isOneOff) => handleDelete(id, name, 'daily', isOneOff)}
@@ -1374,7 +1363,7 @@ export const TodayPage: React.FC = () => {
                   categories={categories}
                   isReorderMode={isReorderMode}
                   isGroupingMode={isGroupingModeWeekly}
-                  onToggleGroup={() => handleToggleGroup(item.group!, 'weekly')}
+                  onToggleGroup={() => handleToggleGroup(item.groupHabits!, 'weekly')}
                   onToggleHabit={(id, isOneOff, current) => handleToggle(id, 'weekly', current)}
                   onSubToggleHabit={(id, isOneOff, idx) => handleSubToggle(id, 'weekly', idx)}
                   onDeleteHabit={(id, name, isOneOff) => handleDelete(id, name, 'weekly', isOneOff)}
