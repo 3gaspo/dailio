@@ -12,12 +12,14 @@ export interface HabitListConfig {
   changes: { day: string; listId: string }[];
 }
 
-export type HabitListSelection = { listId: string } | { name: string };
+export type HabitListSelection = { listId: string } | { name: string; copyFromId?: string };
 
 export interface HabitListChangeResult {
   config: HabitListConfig;
   dayDoc: PeriodDoc;
   weekDoc: PeriodDoc;
+  addedHabits?: Habit[];
+  defaults?: Pick<UserSettings, 'defaultDailyHabitOrder' | 'defaultDailyTaskGroups' | 'defaultWeeklyHabitOrder' | 'defaultWeeklyTaskGroups'>;
 }
 
 export interface Category {

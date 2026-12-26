@@ -80,7 +80,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const { user, data } = state;
     const result = await data.selectHabitList(user.uid, day, selection, expectedRevisions);
     setState(prev => prev?.user?.uid === user.uid
-      ? { ...prev, settings: { ...prev.settings, habitLists: result.config } }
+      ? { ...prev, settings: { ...prev.settings, ...result.defaults, habitLists: result.config } }
       : prev);
     return result;
   };

@@ -299,13 +299,14 @@ export const TodayPage: React.FC = () => {
     listWrite.current = true;
     const version = loadVersion.current;
     try {
-      const { config, dayDoc, weekDoc } = await selectHabitList(dailyKey, selection, {
+      const { config, dayDoc, weekDoc, addedHabits } = await selectHabitList(dailyKey, selection, {
         daily: dailyDoc?.habitListRevision ?? 0,
         weekly: weeklyDoc?.habitListRevision ?? 0,
       });
       if (dailyKey !== getDailyKey() || version !== loadVersion.current) return;
       loadVersion.current++;
       setListConfig(config);
+      if (addedHabits?.length) setHabits(previous => [...previous, ...addedHabits]);
       setDailyDoc(previous => ({ ...previous, ...dayDoc }));
       setWeeklyDoc(previous => ({ ...previous, ...weekDoc }));
       setSelectedCategoryId('all');

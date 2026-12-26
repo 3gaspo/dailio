@@ -4,7 +4,7 @@ export const featureGuide = [
   {
     title: 'Daily, weekly and one-off tasks',
     entries: [
-      { title: 'Habit lists', text: 'Create a named list above the category filter in Today, then add its daily and weekly habits. The active list carries over tomorrow. Switching clears today’s daily checks and this week’s checks.' },
+      { title: 'Habit lists', text: 'Use Add list above the category filter in Today. Start with an empty list or use Copy from to duplicate daily and weekly habits, groups and their order. You can edit the copy independently. Saving activates the new list. Switching clears today’s daily checks and this week’s checks. The active list carries over tomorrow.' },
       { title: 'Daily and weekly habits', text: 'Use the add button on Today. Daily habits get a new checklist each day. Weekly habits use the same checklist from Monday to Sunday, with fresh progress each Monday.' },
       { title: 'One-off tasks', text: 'Enable One-off task when adding something that only needs to be done today or this week. Use the Daily or Weekly option to choose which period it belongs to.' },
       { title: 'Checklist and counters', text: 'Tick a habit when you finish it. A habit can require up to ten steps. Weekly tasks without multiple steps can count each repetition. The counter lets you add or undo a repetition.' },

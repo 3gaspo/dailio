@@ -190,14 +190,16 @@ export class LocalDataProvider implements DataProvider {
       const settingsKey = this.getStorageKey(uid, 'settings');
       const dayKey = this.getStorageKey(uid, `period_daily_${day}`);
       const weekKey = this.getStorageKey(uid, `period_weekly_${getWeeklyKey(getPeriodStart(day, 'daily'))}`);
-      const settings = this.readSettings(appStorage.getItem(settingsKey));
+      const storedSettings = appStorage.getItem(settingsKey);
+      const settings = this.readSettings(storedSettings);
       const storedDay = appStorage.getItem(dayKey);
       const storedWeek = appStorage.getItem(weekKey);
       const dayDoc: PeriodDoc | null = storedDay ? JSON.parse(storedDay) : null;
       const weekDoc: PeriodDoc | null = storedWeek ? JSON.parse(storedWeek) : null;
       assertHabitListRevision(dayDoc, expectedRevisions.daily);
       assertHabitListRevision(weekDoc, expectedRevisions.weekly);
-      const { changed, ...result } = prepareHabitListSelection(day, selection, dayDoc, weekDoc, settings.habitLists);
+      const storage = 'name' in selection && selection.copyFromId ? this.readHabitStorage(uid) : undefined;
+      const { changed, ...result } = prepareHabitListSelection(day, selection, dayDoc, weekDoc, settings, storage?.habits);
       if (!changed) return result;
 
       const undo: { key: string; value: string | null }[] = [];
@@ -206,7 +208,12 @@ export class LocalDataProvider implements DataProvider {
         undo.push({ key: dayKey, value: storedDay });
         appStorage.setItem(weekKey, JSON.stringify(result.weekDoc));
         undo.push({ key: weekKey, value: storedWeek });
-        appStorage.setItem(settingsKey, JSON.stringify({ ...settings, habitLists: result.config }));
+        appStorage.setItem(settingsKey, JSON.stringify({ ...settings, ...result.defaults, habitLists: result.config }));
+        undo.push({ key: settingsKey, value: storedSettings });
+        if (storage && result.addedHabits?.length) {
+          storage.habits.push(...result.addedHabits);
+          this.writeHabitStorage(uid, storage);
+        }
       } catch (error) {
         for (const { key, value } of undo.reverse()) {
           if (value === null) appStorage.removeItem(key);

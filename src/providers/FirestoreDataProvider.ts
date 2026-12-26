@@ -1,11 +1,11 @@
-import { getFirestore, initializeFirestore, collection, doc, documentId, getDoc, getDocs, setDoc, updateDoc, query, where, deleteDoc, writeBatch, deleteField, runTransaction } from 'firebase/firestore';
+import { getFirestore, initializeFirestore, collection, doc, documentId, getDoc, getDocs, getDocsFromServer, setDoc, updateDoc, query, where, deleteDoc, writeBatch, deleteField, runTransaction } from 'firebase/firestore';
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import { DataProvider, Habit, PeriodDoc, Periodicity, Category, UserSettings, StarterHabit, HabitListSelection, HabitConversion } from '../types';
 import { getCategoryDefaultColor } from '../utils/categoryUtils';
 import { DEFAULT_THEME } from '@3gaspo/app-ui/themePreference';
 import { buildStarterHabits } from '../utils/starterHabits';
 import { mergePeriod, prepareConversion } from '../utils/periodChanges';
-import { assertHabitListRevision, prepareHabitListSelection, resetHabitListHistory } from '../utils/habitLists';
+import { assertHabitListRevision, DEFAULT_HABIT_LIST, prepareHabitListSelection, resetHabitListHistory } from '../utils/habitLists';
 import { getDailyKey, getPeriodStart, getWeeklyKey } from '../utils/dateUtils';
 
 const firebaseConfig = {
@@ -161,20 +161,32 @@ export class FirestoreDataProvider implements DataProvider {
 
   async selectHabitList(uid: string, day: string, selection: HabitListSelection, expectedRevisions: Record<Periodicity, number>) {
     const settings = doc(this.db, 'users', uid, 'settings', 'general');
+    const habits = collection(this.db, 'users', uid, 'habits');
+    const sourceId = 'name' in selection ? selection.copyFromId : undefined;
     const daily = doc(this.db, 'users', uid, 'periodDaily', day);
     const weekly = doc(this.db, 'users', uid, 'periodWeekly', getWeeklyKey(getPeriodStart(day, 'daily')));
     return runTransaction(this.db, async transaction => {
       const [settingsSnap, daySnap, weekSnap] = await Promise.all([
         transaction.get(settings), transaction.get(daily), transaction.get(weekly),
       ]);
-      if (day !== getDailyKey()) throw new Error('The day has changed. Try again.');
       const dayDoc = daySnap.exists() ? daySnap.data() as PeriodDoc : null;
       const weekDoc = weekSnap.exists() ? weekSnap.data() as PeriodDoc : null;
       assertHabitListRevision(dayDoc, expectedRevisions.daily);
       assertHabitListRevision(weekDoc, expectedRevisions.weekly);
-      const { changed, ...result } = prepareHabitListSelection(day, selection, dayDoc, weekDoc, settingsSnap.data()?.habitLists);
+      // Older Default habits have no habitListId. Read a fresh snapshot on each retry.
+      let source: Habit[] | undefined;
+      if (sourceId) {
+        const refs = sourceId === DEFAULT_HABIT_LIST.id ? habits : query(habits, where('habitListId', '==', sourceId));
+        const snapshot = await getDocsFromServer(refs);
+        source = snapshot.docs.map(item => ({ ...item.data(), id: item.id } as Habit));
+      }
+      if (day !== getDailyKey()) throw new Error('The day has changed. Try again.');
+      const { changed, ...result } = prepareHabitListSelection(day, selection, dayDoc, weekDoc, settingsSnap.data(), source);
       if (changed) {
-        transaction.set(settings, { habitLists: result.config }, { merge: true });
+        for (const { id, ...habit } of result.addedHabits ?? []) {
+          transaction.set(doc(habits, id), cleanData(habit));
+        }
+        transaction.set(settings, { ...result.defaults, habitLists: result.config }, { merge: true });
         transaction.set(daily, cleanData(result.dayDoc));
         transaction.set(weekly, cleanData(result.weekDoc));
       }

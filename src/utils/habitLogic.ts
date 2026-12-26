@@ -1,6 +1,6 @@
 import type { Habit, OneOffHabit, PeriodDoc, DataProvider, HabitListConfig } from '../types';
-import { getDailyKey, getWeeklyKey, getPeriodStart } from './dateUtils';
-import { startOfDay, startOfISOWeek, subDays, subWeeks } from 'date-fns';
+import { getDailyKey, getWeeklyKey, getPeriodStart, habitExistedInPeriod } from './dateUtils';
+import { subDays, subWeeks } from 'date-fns';
 import { DEFAULT_HABIT_LIST, getPeriodHabitListId } from './habitLists';
 
 export interface ComputedHabit {
@@ -112,17 +112,6 @@ export function isPeriodAbsent(
   }
 
   return false;
-}
-
-function habitExistedInPeriod(habit: Habit, key: string, periodStart: Date): boolean {
-  if (habit.deletedFromPeriodKey && key >= habit.deletedFromPeriodKey) return false;
-
-  const value = habit.createdAt;
-  const created = value instanceof Date ? value
-    : typeof value?.toDate === 'function' ? value.toDate()
-    : new Date(value as unknown as string);
-  const createdPeriod = habit.periodicity === 'daily' ? startOfDay(created) : startOfISOWeek(created);
-  return Number.isNaN(createdPeriod.getTime()) || createdPeriod <= periodStart;
 }
 
 export const computePeriodStats = (
