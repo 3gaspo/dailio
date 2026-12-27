@@ -1105,24 +1105,24 @@ export const TodayPage: React.FC = () => {
         <h1 className="app-brand-title">Dailio</h1>
       </header>
       {historyLoadError && <DataLoadError />}
-      <HabitListPicker
-        lists={getHabitLists(listConfig)}
-        activeListId={activeListId}
-        hasChecks={hasSavedChecks(dailyDoc, dailyStats) || hasSavedChecks(weeklyDoc, weeklyStats)}
-        onChange={changeHabitList}
-      />
-      {/* Category Filter */}
-      {categories.length > 0 && (
-        <div className="mb-8">
+      <div className="mb-5 flex gap-2">
+        <HabitListPicker
+          lists={getHabitLists(listConfig)}
+          activeListId={activeListId}
+          hasChecks={hasSavedChecks(dailyDoc, dailyStats) || hasSavedChecks(weeklyDoc, weeklyStats)}
+          onChange={changeHabitList}
+        />
+        {categories.length > 0 && (
           <CategoryDropdown
+            compact
+            className="min-w-0 flex-1"
             categories={categories}
             value={selectedCategoryId}
-            onChange={(val) => setSelectedCategoryId(val)}
-            label="Filter by category"
-            allLabel="All categories"
+            onChange={setSelectedCategoryId}
+            ariaLabel={`Category: ${categories.find(category => category.id === selectedCategoryId)?.name ?? 'All'}`}
           />
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Daily Habits Section */}
       <section className="ui-section-card ui-section-card--compact habit-section mb-6">

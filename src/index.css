@@ -31,3 +31,13 @@ input, button {
 }
 
 @source "../node_modules/@3gaspo/app-ui/src";
+
+.ui-select-trigger.today-picker {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 12px;
+  text-align: start;
+}

@@ -9,10 +9,25 @@ for(const name of map.components){const file=path.join(root,'src/components',nam
 for(const [relative,name] of Object.entries(map.componentAliases??{})){const file=path.join(root,relative);try{await access(file);}catch{continue;}if((await readFile(file,'utf8')).replaceAll('\r\n','\n')!==`export * from '@3gaspo/app-ui/${name}';\n`)throw new Error(`Edit ${name} in app-ui, not ${relative}`);}
 for(const name of map.styles)if((await readFile(path.join(root,'src/styles',name+'.css'),'utf8')).replaceAll('\r\n','\n')!==`@import "@3gaspo/app-ui/styles/${name}.css";\n`)throw new Error(`Edit ${name}.css in app-ui`);
 const src = path.join(root, 'src');
+const settings = new Set();
 for (const file of await readdir(src, { recursive: true })) {
   if (!/\.[jt]sx$/.test(file)) continue;
   const code = await readFile(path.join(src, file), 'utf8');
+  if (/>\s*How to install\b/i.test(code) && /<HelpSection\b/.test(code))
+    throw new Error(`${file}: HelpSection already provides installation help`);
+  if (/gaspo_logo\.svg|ko-fi\.com\/3gaspo/.test(code))
+    throw new Error(`${file}: use SettingsFooter for credits and support`);
+  for (const [, component] of code.matchAll(/<(Settings\w+|GuestAccount|HelpSection)\b/g))
+    settings.add(component);
+  if (/<SettingsDisclosure\s+[^>]*label="Categories"/.test(code))
+    settings.add('Categories');
   if (/<select(?=[\s>])/.test(code)) throw new Error(`${file}: use Select from @3gaspo/app-ui/Select`);
   if (/<datalist(?=[\s>])/.test(code)) throw new Error(`${file}: use SuggestionInput from @3gaspo/app-ui/Select`);
+}
+const required = ['SettingsTheme', 'SettingsAccount', 'GuestAccount', 'HelpSection',
+  'SettingsSignOut', 'SettingsExport', 'SettingsReset', 'SettingsFooter'];
+if (settings.has('Categories')) required.push('SettingsCategoryRow');
+for (const component of required) {
+  if (!settings.has(component)) throw new Error(`Missing shared settings block: ${component}`);
 }
 console.log(`UI ${manifest.version} verified (${manifest.sourceHash.slice(0,12)}).`);

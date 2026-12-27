@@ -110,11 +110,11 @@ Dans Firebase Console → Authentication → Templates → Password reset, rense
 
 ## Périodes et chargement
 
-Dans Today, le sélecteur au-dessus des catégories change la liste active. Avec `Add list`, laisser `Copy from` sur `None` pour commencer à vide ou choisir une liste à dupliquer, y compris `Default`. Le nom proposé est modifiable. `Save` crée et active la nouvelle liste. Le bouton d’ajout habituel enregistre les nouvelles habitudes dans la liste active.
+Dans Today, le menu `Template` à côté du filtre `Category` change la liste active. Avec `Add template`, laisser `Copy from` sur `None` pour commencer à vide ou choisir une liste à dupliquer, y compris `Default`. Le nom proposé est modifiable. `Save` crée et active la nouvelle liste. Le bouton d’ajout habituel enregistre les nouvelles habitudes dans la liste active.
 
 La copie reprend les habitudes quotidiennes et hebdomadaires en vigueur, leurs catégories, sous-étapes, règles d’anti-tâche, groupes et ordre. Les habitudes et groupes ont de nouveaux identifiants et restent modifiables indépendamment. Les tâches ponctuelles et les saisies passées restent liées à leur période.
 
-Dans `Manage lists`, le crayon renomme une liste et la corbeille demande confirmation avant suppression. Ces actions sont disponibles pour toutes les listes, y compris `Default`. Renommer ou supprimer une liste inactive conserve la progression en cours. Supprimer la liste active fait basculer vers la première liste restante. La suppression de la dernière liste crée une nouvelle liste `Default` vide. La liste supprimée disparaît des choix de Today et de `Copy from`. Les définitions et références historiques restent en stockage pour le calendrier, les statistiques et l’export.
+Dans `Template` → `Manage templates`, le crayon renomme une liste et la corbeille demande confirmation avant suppression. Ces actions sont disponibles pour toutes les listes, y compris `Default`. Renommer ou supprimer une liste inactive conserve la progression en cours. Supprimer la liste active fait basculer vers la première liste restante. La suppression de la dernière liste crée une nouvelle liste `Default` vide. La liste supprimée disparaît des choix de Today et de `Copy from`. Les définitions et références historiques restent en stockage pour le calendrier, les statistiques et l’export.
 
 La liste active est reconduite chaque jour. Une bascule efface les coches et compteurs du jour et de la semaine en cours, même en revenant à la liste précédente. Les tâches ponctuelles restent attachées à leur jour ou à leur semaine. Le calendrier, les statistiques et l’export calculent les habitudes quotidiennes avec la liste retenue chaque jour. Le score des habitudes hebdomadaires utilise la dernière liste de la semaine.
 
@@ -145,7 +145,7 @@ Today et Calendar [comparent les modifications par habitude](src/utils/periodCha
 
 ## Interface partagée
 
-L’application utilise `@3gaspo/app-ui`, actuellement en version 0.1.25, pour la navigation, les titres, dialogues, formulaires, commandes, retours d’état et formats visibles. Inter et Source Sans 3 sont hébergées avec l’application. Source Sans 3 sert au titre portant le nom de l’app, et Inter au reste de l’interface. Les dates affichées utilisent `en-GB` et les heures le format 24 h ; les formats de stockage et d’export restent propres à l’application.
+L’application utilise `@3gaspo/app-ui`, pour la navigation, les titres, dialogues, formulaires, commandes, retours d’état et formats visibles. Inter et Source Sans 3 sont hébergées avec l’application. Source Sans 3 sert au titre portant le nom de l’app, et Inter au reste de l’interface. Les dates affichées utilisent `en-GB` et les heures le format 24 h ; les formats de stockage et d’export restent propres à l’application.
 
 L’archive est incluse dans [vendor/](vendor/) et référencée par `package.json` et `package-lock.json`. Ce dépôt est installable et déployable seul : aucun accès au dépôt source voisin `app-ui` ni à un registre privé n’est nécessaire. Relancer `npm ci` après un pull qui change les dépendances. La vérification du package partagé s’exécute automatiquement avant le build.
 

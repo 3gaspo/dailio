@@ -2,12 +2,14 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Category } from '../types';
 import { getCategoryColor, getContrastColor } from '../utils/categoryUtils';
 import { ChevronDown, Check, Filter, X } from 'lucide-react';
+import { TodayPickerLabel } from './TodayPickerLabel';
 import { cn } from '../utils/cn'; // If cn utility exists or inline
 
 interface CategoryDropdownProps {
   categories: Category[];
   value: string; // category id or '' or 'all'
   onChange: (value: string) => void;
+  compact?: boolean;
   label?: string;
   ariaLabel?: string;
   allLabel?: string;
@@ -19,6 +21,7 @@ export const CategoryDropdown: React.FC<CategoryDropdownProps> = ({
   value,
   onChange,
   label = "Filter by category",
+  compact,
   ariaLabel,
   allLabel = "All categories",
   className
@@ -69,7 +72,7 @@ export const CategoryDropdown: React.FC<CategoryDropdownProps> = ({
         containerRef.current?.querySelector('button')?.focus();
       }
     }}>
-      {label && (
+      {!compact && label && (
         <div className="ui-meta text-[10px] font-bold uppercase tracking-widest text-ui-ink/30 mb-2 ml-1 flex items-center gap-1.5">
           <Filter size={12} />
           <span>{label}</span>
@@ -82,11 +85,12 @@ export const CategoryDropdown: React.FC<CategoryDropdownProps> = ({
         onClick={() => setIsOpen(!isOpen)}
         aria-expanded={isOpen}
         aria-haspopup="listbox"
-        className={"ui-select-trigger " + (cn(
+        className={compact ? "ui-select-trigger today-picker" : "ui-select-trigger " + (cn(
           "w-full bg-ui-section border border-ui-border rounded-2xl px-5 py-3.5 font-bold text-sm flex items-center justify-between transition-all outline-none focus:ring-2 ring-ui-ink/10 ",
           isOpen && "ring-2 ring-ui-ink/10 bg-ui-ink/10"
         ))}
       >
+        {compact ? <TodayPickerLabel label="Category" value={selectedCategory?.name ?? 'All'} color={selectedColor ?? undefined} /> : <>
         <div className="flex items-center gap-2.5 truncate">
           {isAll || !selectedCategory ? (
             <div className="flex items-center gap-2 text-ui-ink/70">
@@ -124,10 +128,11 @@ export const CategoryDropdown: React.FC<CategoryDropdownProps> = ({
             className={cn("transition-transform duration-200", isOpen && "rotate-180")}
           />
         </div>
+        </>}
       </button>
 
       {isOpen && (
-        <div role="listbox" className="ui-menu absolute top-full left-0 right-0 mt-2 z-50 bg-ui-surface border border-ui-ink/10 rounded-2xl p-2 shadow-2xl backdrop-blur-xl animate-in fade-in zoom-in-95 duration-150 max-h-64 overflow-y-auto">
+        <div role="listbox" className={cn(compact ? "w-max min-w-full max-w-[calc(100vw-3rem)]" : "left-0", "ui-menu absolute top-full right-0 mt-2 z-50 bg-ui-surface border border-ui-ink/10 rounded-2xl p-2 shadow-2xl backdrop-blur-xl animate-in fade-in zoom-in-95 duration-150 max-h-64 overflow-y-auto")}>
           <button
             type="button"
             role="option" aria-selected={isAll}
