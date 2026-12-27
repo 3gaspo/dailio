@@ -1,8 +1,8 @@
 {
-  "version": "0.1.25",
-  "sourceHash": "710dbe35d1727c351b2346aad14bea06ce4c884e254b2fa92fed30ad5c154c62",
-  "fileName": "3gaspo-app-ui-0.1.25.tgz",
-  "integrity": "sha512-C7pxHnSouWOUxcIbPLoM/H3aupLaWC/CmVfQTHxAfE9OZZqvhDCvt474WkFqq/DxK1kIx4mNqT44BNBpbpOBCQ==",
+  "version": "0.1.28",
+  "sourceHash": "bdfb8a96e5d2f652d77eeec11fdf69bfbf8c1dfb9dceb0236de90730c2b021b6",
+  "fileName": "3gaspo-app-ui-0.1.28.tgz",
+  "integrity": "sha512-VLAEIvrWX+JJv1LWiU+gkmG1zwrYuap8v0HqEnietGa0EEffXGGf87GXnBJkAXl8ScDo+8c8nddphpCsF4aR3g==",
   "files": {
     "src/accountOnboarding.ts": "c7b04f932188e68f34e9bb370741827949fea470762ae471d238bc3f0d15a68b",
     "src/ActionButton.tsx": "81a1321f0a130396be81b91813a1a205ea1fd0b3413082a2039e899c0642e9eb",
@@ -19,11 +19,12 @@
     "src/formats.ts": "d3e71b5860e05e39a2e1d9c977b8b5c8faea245082ab0b868c51b44ec3b4c680",
     "src/GuestAccount.tsx": "e4c049eba39f76042fc4789f1eb70e50b12ab283ca021c4b256f2794fea277e6",
     "src/guestSession.ts": "953b508a51bd518b0a4b5be6c20cb9227e19d8ed64f0485422dce79819e0a992",
-    "src/index.ts": "fb65f251d06fd056a53d019a6b0870b57dfeed58af3a52af4065fa95aeb88173",
+    "src/index.ts": "17bf6661fdca65abbaefd1041feed4296e8287333f7141cb1c3ef50379050b7e",
     "src/labels.ts": "4e56181499282b37a1379e81f57775ca8bcab2df0c52fa3a87687a47819aaa06",
     "src/PageHeader.tsx": "3910dc29c85a863d9390a238168ef22aff6ff8e14be87a45e5d37695074832d6",
     "src/ScreenBoundary.tsx": "6fb9b889a154baa1d0e61c661a39ff72ef3709370925e0ea7d2d6511df28ea9c",
     "src/SearchField.tsx": "2975c4dd9c065fb700f1b17b17afa9a84522dda94602b24d8d65e6f7ebca2294",
+    "src/Select.tsx": "cd06b59c2fe24596e2725d55ca9b5561f4f52546f1f9828b7a2c4c8c80bd7c2d",
     "src/SettingsDisclosure.tsx": "cc4d26078a1a43d5d6f89200460530158ad1ae807f44fb0cfbf0a128ed50db66",
     "src/SettingsSaveFeedback.tsx": "acf484ca3d83bb873dc35050ecc925cf27f9dd70b7749a53d66ae2d40c51f541",
     "src/SettingsSwitch.tsx": "625d6514bae6040e735f07c8b99c1de80d6d63535bd2e00d6ca684aed825be87",
@@ -40,12 +41,12 @@
     "src/styles/patterns.css": "f9567133a53ab407d2c89e7436a2c7365d9c902dabc0144dc168d33583ff1ec5",
     "src/styles/switch.css": "37b9c8654588dba7fe37c2899a08e6a3222ef9159e7ef304dc2e4844c483bdb9",
     "src/styles/theme.css": "f181d873e3120b552156507133c610bc5ccf7449833b3e9edab626ac30f6f3e8",
-    "src/styles/tools.css": "bcde49261be808e570e6f8f5be7506ea8667cbbe0f359cf540f6499db68c67bd",
+    "src/styles/tools.css": "9eb47f613c01fcbadfd3569ae4ea6718ef937d54cb66553e096a664f07fdf2e4",
     "src/themePreference.ts": "e77642ff0dfee7ce845bdbec4a90f8c8cda457808f5752022ad22bfdc6afe050",
     "src/Tutorial.tsx": "5fc432e292cfdf63d8341a1789b7f1d4a09b75e7cba164724a0e309d27872748",
     "src/useLocalDay.tsx": "c869e1d82b00f8f7734a44d757b1120d769e975a4a66f8551beac4c7dec08a9e",
-    "src/ValidatedForm.tsx": "03dad64fd52aaed77ea414bab5699c3b31c692dc449620da9c216efa0ea57b2f",
-    "package.json": "65ea669999a13b1599750de0da16506541a96fab5044941f10b1d10b8675894e",
+    "src/ValidatedForm.tsx": "0129457c1014450bd346fade774b68b5b8486943c0d849af9c473b86db5a018a",
+    "package.json": "e8a7939c8184513bd5c1d5b34c4b229dacb9b009232272a747cc31a13e3c850a",
     "consumer-map.json": "4bc0835017d4c673ce43312868456bb6f3fa18284e0137748f876ed3dc14c4b3"
   }
 }

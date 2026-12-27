@@ -201,6 +201,10 @@ export class LocalDataProvider implements DataProvider {
       const storage = 'name' in selection && selection.copyFromId ? this.readHabitStorage(uid) : undefined;
       const { changed, ...result } = prepareHabitListSelection(day, selection, dayDoc, weekDoc, settings, storage?.habits);
       if (!changed) return result;
+      if (result.settingsOnly) {
+        appStorage.setItem(settingsKey, JSON.stringify({ ...settings, habitLists: result.config }));
+        return result;
+      }
 
       const undo: { key: string; value: string | null }[] = [];
       try {

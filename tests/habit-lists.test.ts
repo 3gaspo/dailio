@@ -4,7 +4,7 @@ import { subDays } from 'date-fns';
 import { LocalDataProvider } from '../src/providers/LocalDataProvider';
 import type { Habit, PeriodDoc } from '../src/types';
 import { getDailyKey, getWeeklyKey } from '../src/utils/dateUtils';
-import { DEFAULT_HABIT_LIST, getActiveHabitList, getPeriodHabitListId, MAX_HABIT_LIST_NAME, prepareHabitListSelection, suggestCopyName } from '../src/utils/habitLists';
+import { DEFAULT_HABIT_LIST, getActiveHabitList, getHabitLists, getPeriodHabitListId, MAX_HABIT_LIST_NAME, prepareHabitListSelection, suggestCopyName } from '../src/utils/habitLists';
 import { computePeriodStats, getUncompletedHabitsFromPreviousPeriod } from '../src/utils/habitLogic';
 
 const period = (extra: Partial<PeriodDoc> = {}): PeriodDoc => ({
@@ -117,6 +117,90 @@ test('weekly history without an explicit list uses the final list of that week',
   assert.equal(getPeriodHabitListId('2025-W11', 'weekly', null, config), DEFAULT_HABIT_LIST.id);
   assert.equal(getPeriodHabitListId('2025-03-05', 'daily', null, config), DEFAULT_HABIT_LIST.id);
   assert.equal(getPeriodHabitListId('2025-03-07', 'daily', null, config), 'holiday');
+});
+
+test('renaming and removing an inactive list only write settings and reject stale edits', async () => {
+  const uid = 'manage';
+  const day = getDailyKey();
+  const week = getWeeklyKey();
+  const prefs = 'dailio_manage_settings';
+  const values = new Map<string, string>();
+  const writes: string[] = [];
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true, value: {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => { writes.push(key); values.set(key, value); },
+      removeItem: (key: string) => values.delete(key),
+    },
+  });
+  const provider = new LocalDataProvider();
+  const other = { id: 'travel', name: 'Holiday' };
+  await provider.updateSettings(uid, { habitLists: { lists: [other], changes: [] } });
+  await provider.updatePeriodDoc(uid, 'daily', day, { done: { a: true } });
+  await provider.updatePeriodDoc(uid, 'weekly', week, { subDone: { b: 3 } });
+  const revisions = { daily: 0, weekly: 0 };
+  const rename = (newName: string) => provider.selectHabitList(uid, day, { rename: other, newName }, revisions);
+  writes.length = 0;
+  await assert.rejects(rename(' DEFAULT '), /already uses/);
+  await assert.rejects(rename(' '), /valid list name/);
+  await assert.rejects(rename('a'.repeat(61)), /valid list name/);
+  await rename('  Travel  ');
+  await assert.rejects(rename('Away'), /changed/);
+  await assert.rejects(provider.selectHabitList(uid, day, { remove: other }, revisions), /changed/);
+  const renamed = { ...other, name: 'Travel' };
+  await provider.selectHabitList(uid, day, { rename: DEFAULT_HABIT_LIST, newName: 'Work' }, revisions);
+  const reload = new LocalDataProvider();
+  assert.deepEqual(getHabitLists((await reload.getSettings(uid)).habitLists), [{ id: 'default', name: 'Work' }, renamed]);
+  await reload.selectHabitList(uid, day, { remove: renamed }, revisions);
+  await assert.rejects(rename('Holiday'), /changed/);
+  await assert.rejects(reload.selectHabitList(uid, day, { name: 'Copy', copyFromId: other.id }, revisions), /unavailable/);
+  await assert.rejects(reload.selectHabitList(uid, day, { listId: other.id }, revisions), /unavailable/);
+  assert.deepEqual(writes, [prefs, prefs, prefs]);
+  assert.deepEqual((await reload.getPeriodDoc(uid, 'daily', day)).done, { a: true });
+  assert.deepEqual((await reload.getPeriodDoc(uid, 'weekly', week)).subDone, { b: 3 });
+  assert.deepEqual(getHabitLists((await reload.getSettings(uid)).habitLists), [{ id: 'default', name: 'Work' }]);
+});
+
+test('active deletion switches once and preserves prior dates, one-offs and independent copies', () => {
+  const today = getDailyKey();
+  const yesterday = getDailyKey(subDays(new Date(), 1));
+  const holiday = { id: 'holiday', name: 'Holiday' };
+  const settings = { habitLists: { lists: [holiday], changes: [{ day: yesterday, listId: holiday.id }] } };
+  const day = period({ done: { walk: true }, oneOffHabits: [{ id: 'task', name: 'Post letter' }] });
+  const week = period({ subDone: { swim: 3 } });
+  const remove = (replacement?: typeof holiday) =>
+    prepareHabitListSelection(today, { remove: holiday, replacement }, day, week, settings);
+  assert.throws(() => remove(), /changed/);
+  assert.throws(() => remove({ id: 'default', name: 'Old name' }), /changed/);
+  const result = remove(DEFAULT_HABIT_LIST);
+  assert.deepEqual(getHabitLists(result.config), [DEFAULT_HABIT_LIST]);
+  assert.equal(getActiveHabitList(yesterday, result.config), holiday.id);
+  assert.equal(getActiveHabitList(today, result.config), 'default');
+  assert.deepEqual(result.dayDoc.oneOffHabits, day.oneOffHabits);
+  assert.deepEqual(result.dayDoc.done, {});
+  assert.deepEqual(result.weekDoc.subDone, {});
+  assert.equal(result.dayDoc.habitListRevision, 1);
+  assert.equal(result.weekDoc.habitListRevision, 1);
+  const recreated = prepareHabitListSelection(today, { name: 'Holiday' }, result.dayDoc, result.weekDoc, { habitLists: result.config });
+  assert.notEqual(recreated.config.lists[0].id, holiday.id);
+  assert.equal(getActiveHabitList(yesterday, recreated.config), holiday.id);
+});
+
+test('deleting the last list keeps legacy habits in history and starts a fresh empty Default', () => {
+  const today = getDailyKey();
+  const yesterday = getDailyKey(subDays(new Date(), 1));
+  const habits: Habit[] = [{ id: 'walk', name: 'Walk', periodicity: 'daily', createdAt: subDays(new Date(), 5), deletedFromPeriodKey: null }];
+  const { config, dayDoc } = prepareHabitListSelection(today, { remove: DEFAULT_HABIT_LIST, replacement: null }, null, null);
+  const [fresh] = getHabitLists(config);
+  assert.notEqual(fresh.id, 'default');
+  assert.equal(fresh.name, 'Default');
+  assert.equal(getActiveHabitList(today, config), fresh.id);
+  assert.equal(computePeriodStats(today, 'daily', habits, dayDoc, undefined, config).to_do, 0);
+  assert.equal(computePeriodStats(yesterday, 'daily', habits, period({ done: { walk: true } }), undefined, config).done, 1);
+  assert.throws(() => prepareHabitListSelection(today, { listId: 'default' }, dayDoc, null, { habitLists: config }), /unavailable/);
+  const copy = prepareHabitListSelection(today, { name: 'Copy', copyFromId: fresh.id }, dayDoc, null, { habitLists: config }, habits);
+  assert.deepEqual(copy.addedHabits, []);
+  assert.deepEqual(getHabitLists(copy.config).map(list => list.name), ['Default', 'Copy']);
 });
 
 test('copy names fit the field and avoid existing names regardless of case', () => {

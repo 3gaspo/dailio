@@ -114,6 +114,8 @@ Dans Today, le sélecteur au-dessus des catégories change la liste active. Avec
 
 La copie reprend les habitudes quotidiennes et hebdomadaires en vigueur, leurs catégories, sous-étapes, règles d’anti-tâche, groupes et ordre. Les habitudes et groupes ont de nouveaux identifiants et restent modifiables indépendamment. Les tâches ponctuelles et les saisies passées restent liées à leur période.
 
+Dans `Manage lists`, le crayon renomme une liste et la corbeille demande confirmation avant suppression. Ces actions sont disponibles pour toutes les listes, y compris `Default`. Renommer ou supprimer une liste inactive conserve la progression en cours. Supprimer la liste active fait basculer vers la première liste restante. La suppression de la dernière liste crée une nouvelle liste `Default` vide. La liste supprimée disparaît des choix de Today et de `Copy from`. Les définitions et références historiques restent en stockage pour le calendrier, les statistiques et l’export.
+
 La liste active est reconduite chaque jour. Une bascule efface les coches et compteurs du jour et de la semaine en cours, même en revenant à la liste précédente. Les tâches ponctuelles restent attachées à leur jour ou à leur semaine. Le calendrier, les statistiques et l’export calculent les habitudes quotidiennes avec la liste retenue chaque jour. Le score des habitudes hebdomadaires utilise la dernière liste de la semaine.
 
 Dans Statistics, la vue Daily peut regrouper la courbe par semaine. Chaque point est la moyenne des taux quotidiens de la semaine ISO. Les moyennes annuelles, y compris par catégorie, donnent le même poids à chaque jour ou semaine terminé qui comporte des tâches dans le périmètre choisi. Les périodes absentes sont exclues.

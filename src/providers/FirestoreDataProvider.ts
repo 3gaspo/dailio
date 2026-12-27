@@ -187,8 +187,10 @@ export class FirestoreDataProvider implements DataProvider {
           transaction.set(doc(habits, id), cleanData(habit));
         }
         transaction.set(settings, { ...result.defaults, habitLists: result.config }, { merge: true });
-        transaction.set(daily, cleanData(result.dayDoc));
-        transaction.set(weekly, cleanData(result.weekDoc));
+        if (!result.settingsOnly) {
+          transaction.set(daily, cleanData(result.dayDoc));
+          transaction.set(weekly, cleanData(result.weekDoc));
+        }
       }
       return result;
     });

@@ -8,6 +8,21 @@ import { getDailyKey, getPeriodStart, getWeeklyKey, habitExistedInPeriod } from 
 export const DEFAULT_HABIT_LIST = { id: 'default', name: 'Default' };
 export const MAX_HABIT_LIST_NAME = 60;
 
+export function getHabitLists(config?: HabitListConfig): HabitList[] {
+  const lists = config?.lists ?? [];
+  if (config?.defaultName === null) return lists;
+  return [{ ...DEFAULT_HABIT_LIST, name: config?.defaultName ?? DEFAULT_HABIT_LIST.name }, ...lists];
+}
+
+function validateName(value: string, options: HabitList[], exceptId?: string) {
+  const name = value.trim();
+  if (!name || name.length > MAX_HABIT_LIST_NAME) throw new Error('Enter a valid list name.');
+  if (options.some(list => list.id !== exceptId && list.name.toLowerCase() === name.toLowerCase())) {
+    throw new Error('A list already uses that name.');
+  }
+  return name;
+}
+
 export function suggestCopyName(source: HabitList, lists: HabitList[]) {
   const taken = new Set(lists.map(list => list.name.toLowerCase()));
   for (let n = 1; ; n++) {
@@ -104,28 +119,57 @@ export function prepareHabitListSelection(
   settings: Partial<UserSettings> = {},
   habits?: readonly Habit[],
 ): HabitListChangeResult & { changed: boolean } {
-  const config = settings.habitLists ?? { lists: [], changes: [] };
+  let config = settings.habitLists ?? { lists: [], changes: [] };
+  const options = getHabitLists(config);
+  const now = new Date();
+  const emptyPeriod: PeriodDoc = { done: {}, skippedHabitIds: [], oneOffHabits: [], updatedAt: now };
+  const settingsOnly = (updated: HabitListConfig) => ({
+    config: updated, dayDoc: dayDoc ?? emptyPeriod, weekDoc: weekDoc ?? emptyPeriod, changed: true, settingsOnly: true,
+  });
+  if ('rename' in selection || 'remove' in selection) {
+    const target = 'rename' in selection ? selection.rename : selection.remove;
+    if (!options.some(list => list.id === target.id && list.name === target.name)) {
+      throw new Error('This list changed. Reload the page and try again.');
+    }
+    const isDefault = target.id === DEFAULT_HABIT_LIST.id;
+    if ('rename' in selection) {
+      const name = validateName(selection.newName, options, target.id);
+      return settingsOnly(isDefault
+        ? { ...config, defaultName: name }
+        : { ...config, lists: config.lists.map(list => list.id === target.id ? { ...list, name } : list) });
+    }
+
+    // Keep past list IDs and habit definitions available for Calendar, Statistics and CSV.
+    config = isDefault ? { ...config, defaultName: null }
+      : { ...config, lists: config.lists.filter(list => list.id !== target.id) };
+    const active = getActiveHabitList(day, config);
+    const remaining = getHabitLists(config);
+    const next = target.id === active ? remaining[0] ?? null : undefined;
+    if (next?.id !== selection.replacement?.id || next?.name !== selection.replacement?.name
+      || (next === null) !== (selection.replacement === null)) {
+      throw new Error('The lists changed. Reload the page and try again.');
+    }
+    if (next === undefined) return settingsOnly(config);
+    // Reuse the normal switch, or create a fresh list if the last one was removed.
+    selection = next ? { listId: next.id } : { name: DEFAULT_HABIT_LIST.name };
+  }
+
   let lists = config.lists;
+  const available = getHabitLists(config);
   const sourceId = 'name' in selection ? selection.copyFromId : undefined;
   const existingId = 'listId' in selection ? selection.listId : sourceId;
-  if (existingId !== undefined && existingId !== DEFAULT_HABIT_LIST.id && !lists.some(list => list.id === existingId)) {
+  if (existingId !== undefined && !available.some(list => list.id === existingId)) {
     throw new Error('This list is unavailable. Reload the page and try again.');
   }
   let listId: string;
   if ('name' in selection) {
-    const name = selection.name.trim();
-    if (!name || name.length > MAX_HABIT_LIST_NAME) throw new Error('Enter a valid list name.');
-    if ([DEFAULT_HABIT_LIST, ...lists].some(list => list.name.toLowerCase() === name.toLowerCase())) {
-      throw new Error('A list already uses that name.');
-    }
+    const name = validateName(selection.name, available);
     listId = crypto.randomUUID();
     lists = [...lists, { id: listId, name }];
   } else {
     listId = selection.listId;
   }
 
-  const now = new Date();
-  const emptyPeriod: PeriodDoc = { done: {}, skippedHabitIds: [], oneOffHabits: [], updatedAt: now };
   if (listId === getActiveHabitList(day, config)) {
     return { config, dayDoc: dayDoc ?? emptyPeriod, weekDoc: weekDoc ?? emptyPeriod, changed: false };
   }
@@ -145,7 +189,7 @@ export function prepareHabitListSelection(
   });
   const daily = resetChecks(dayDoc);
   const weekly = { ...resetChecks(weekDoc), skippedHabitIds: [] };
-  const result = { config: { lists, changes }, dayDoc: daily, weekDoc: weekly, changed: true };
+  const result = { config: { ...config, lists, changes }, dayDoc: daily, weekDoc: weekly, changed: true };
   if (!sourceId) return result;
   if (!habits) throw new Error('Could not load habits. Try again.');
 

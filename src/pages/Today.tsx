@@ -12,7 +12,7 @@ import {
   type PeriodStats, toggleGroupChecks, toggleHabitStep,
 } from '../utils/habitLogic';
 import { Habit, OneOffHabit, HabitListConfig, HabitListSelection, PeriodDoc, Periodicity, TaskGroup, UserSettings } from '../types';
-import { DEFAULT_HABIT_LIST, getActiveHabitList } from '../utils/habitLists';
+import { DEFAULT_HABIT_LIST, getActiveHabitList, getHabitLists } from '../utils/habitLists';
 import { ArrowUpDown, X, Layers, FolderPlus } from 'lucide-react';
 import { DialogActions } from '../components/Dialog';
 import { FloatingAddButton } from '../components/FloatingAddButton';
@@ -299,13 +299,14 @@ export const TodayPage: React.FC = () => {
     listWrite.current = true;
     const version = loadVersion.current;
     try {
-      const { config, dayDoc, weekDoc, addedHabits } = await selectHabitList(dailyKey, selection, {
+      const { config, dayDoc, weekDoc, addedHabits, settingsOnly } = await selectHabitList(dailyKey, selection, {
         daily: dailyDoc?.habitListRevision ?? 0,
         weekly: weeklyDoc?.habitListRevision ?? 0,
       });
       if (dailyKey !== getDailyKey() || version !== loadVersion.current) return;
-      loadVersion.current++;
       setListConfig(config);
+      if (settingsOnly) return;
+      loadVersion.current++;
       if (addedHabits?.length) setHabits(previous => [...previous, ...addedHabits]);
       setDailyDoc(previous => ({ ...previous, ...dayDoc }));
       setWeeklyDoc(previous => ({ ...previous, ...weekDoc }));
@@ -1105,7 +1106,7 @@ export const TodayPage: React.FC = () => {
       </header>
       {historyLoadError && <DataLoadError />}
       <HabitListPicker
-        lists={listConfig?.lists ?? []}
+        lists={getHabitLists(listConfig)}
         activeListId={activeListId}
         hasChecks={hasSavedChecks(dailyDoc, dailyStats) || hasSavedChecks(weeklyDoc, weeklyStats)}
         onChange={changeHabitList}

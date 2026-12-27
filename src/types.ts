@@ -8,14 +8,21 @@ export interface HabitList {
 }
 
 export interface HabitListConfig {
+  // Legacy habits without a list ID belong to Default, even after its removal.
+  defaultName?: string | null;
   lists: HabitList[];
   changes: { day: string; listId: string }[];
 }
 
-export type HabitListSelection = { listId: string } | { name: string; copyFromId?: string };
+export type HabitListSelection =
+  | { listId: string }
+  | { name: string; copyFromId?: string }
+  | { rename: HabitList; newName: string }
+  | { remove: HabitList; replacement?: HabitList | null };
 
 export interface HabitListChangeResult {
   config: HabitListConfig;
+  settingsOnly?: boolean;
   dayDoc: PeriodDoc;
   weekDoc: PeriodDoc;
   addedHabits?: Habit[];
