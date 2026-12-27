@@ -1,8 +1,8 @@
 {
-  "version": "0.1.33",
-  "sourceHash": "892d694afbd5490e80687d40bcd1921526c3d77bfd4b0df772d768e9cc133287",
-  "fileName": "3gaspo-app-ui-0.1.33.tgz",
-  "integrity": "sha512-ZufE29Vpsf429H4TuTDgcDda8PLTSnrzoE34pgcuAFHXizVnuQOXosss0zGGKqayB60YQWjD7MWj0Nd5uWcsYA==",
+  "version": "0.1.34",
+  "sourceHash": "7fa66bb737f0c5505f0d2079bafc8e74b6372b71a3af808f1169aa343eacab83",
+  "fileName": "3gaspo-app-ui-0.1.34.tgz",
+  "integrity": "sha512-KX3XQXahgQPaRKuhqwLCnZyrVnDms7BXKEz8wgkkg4SsBNlXFGPKRx4dD8esu2WdEMGINn3TmxGglW1Ft++lnA==",
   "files": {
     "src/accountOnboarding.ts": "c7b04f932188e68f34e9bb370741827949fea470762ae471d238bc3f0d15a68b",
     "src/ActionButton.tsx": "81a1321f0a130396be81b91813a1a205ea1fd0b3413082a2039e899c0642e9eb",
@@ -26,7 +26,7 @@
     "src/SearchField.tsx": "2975c4dd9c065fb700f1b17b17afa9a84522dda94602b24d8d65e6f7ebca2294",
     "src/Select.tsx": "b125ceeadea48120c41a261046043cf8802c07d763699ab0fd185b6aab31aaa8",
     "src/SettingsDisclosure.tsx": "cc4d26078a1a43d5d6f89200460530158ad1ae807f44fb0cfbf0a128ed50db66",
-    "src/SettingsLayout.tsx": "fa4090d95544a3ef3b5991470360f826303c1f090525b50e49b709978744cb0d",
+    "src/SettingsLayout.tsx": "48311514a160a357a79635a8da86fbbc21eab4e8a76fd604e1dd9e3da6fbef7e",
     "src/SettingsSaveFeedback.tsx": "acf484ca3d83bb873dc35050ecc925cf27f9dd70b7749a53d66ae2d40c51f541",
     "src/SettingsSwitch.tsx": "625d6514bae6040e735f07c8b99c1de80d6d63535bd2e00d6ca684aed825be87",
     "src/StateFeedback.tsx": "ae0084de4e6080b26defc09c79373fa200b6ac6ef714c908045549bbc4c00d4c",
@@ -47,7 +47,7 @@
     "src/Tutorial.tsx": "b1dd2afcee58308c83acff3c5221692d13caa72bff9e613189fc94d46f06d1b6",
     "src/useLocalDay.tsx": "c869e1d82b00f8f7734a44d757b1120d769e975a4a66f8551beac4c7dec08a9e",
     "src/ValidatedForm.tsx": "0129457c1014450bd346fade774b68b5b8486943c0d849af9c473b86db5a018a",
-    "package.json": "8712d5d3e3dcea9e44b194c7698e5878bcfdf084c1b752528e8db16aa9579570",
+    "package.json": "652876b94fbc2c49d97c70285d392f47273ba593a7320ca64a6c21838b88b742",
     "consumer-map.json": "4bc0835017d4c673ce43312868456bb6f3fa18284e0137748f876ed3dc14c4b3"
   }
 }

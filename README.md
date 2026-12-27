@@ -68,7 +68,7 @@ npm ci
 npm run dev
 ```
 
-Le serveur de développement écoute sur le port 3000. Ouvrir `http://localhost:3000`.
+Le serveur de développement écoute uniquement en local sur le port 3000. Ouvrir `http://localhost:3000`.
 
 ## Configuration et données
 
@@ -145,7 +145,7 @@ Today et Calendar [comparent les modifications par habitude](src/utils/periodCha
 
 ## Interface partagée
 
-L’application utilise `@3gaspo/app-ui`, pour la navigation, les titres, dialogues, formulaires, commandes, retours d’état et formats visibles. Inter et Source Sans 3 sont hébergées avec l’application. Source Sans 3 sert au titre portant le nom de l’app, et Inter au reste de l’interface. Les dates affichées utilisent `en-GB` et les heures le format 24 h ; les formats de stockage et d’export restent propres à l’application.
+L’application utilise `@3gaspo/app-ui` pour la navigation, les titres, dialogues, formulaires, commandes, retours d’état et formats visibles. Inter et Source Sans 3 sont hébergées avec l’application. Source Sans 3 sert au titre portant le nom de l’app, et Inter au reste de l’interface. Les dates affichées utilisent `en-GB` et les heures le format 24 h ; les formats de stockage et d’export restent propres à l’application.
 
 L’archive est incluse dans [vendor/](vendor/) et référencée par `package.json` et `package-lock.json`. Ce dépôt est installable et déployable seul : aucun accès au dépôt source voisin `app-ui` ni à un registre privé n’est nécessaire. Relancer `npm ci` après un pull qui change les dépendances. La vérification du package partagé s’exécute automatiquement avant le build.
 
