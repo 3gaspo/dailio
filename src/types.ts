@@ -125,6 +125,30 @@ export type HabitConversion = ({
   todayOnly?: boolean;
 }
 
+interface Placement {
+  groupId: string;
+  newGroup?: TaskGroup;
+}
+
+interface TodayEdit extends Placement {
+  fields: Partial<Omit<OneOffHabit, 'id'>>;
+  previousGroupId: string;
+}
+
+export type TodayChange = {
+  periodicity: Periodicity;
+  periodKey: string;
+  revision: number;
+} & (
+  | { kind: 'group'; item: TaskGroup }
+  | { kind: 'task'; item: OneOffHabit }
+  | { kind: 'habit'; item: Habit }
+  | { kind: 'editHabit'; item: Habit; edit: TodayEdit }
+  | { kind: 'editTask'; item: OneOffHabit; edit: TodayEdit }
+  | { kind: 'addHabit'; item: Habit; placement: Placement }
+  | { kind: 'addTask'; item: OneOffHabit; placement: Placement }
+);
+
 export interface DataProvider {
   convertHabit: (uid: string, change: HabitConversion) => Promise<void>;
   // Habits
@@ -133,7 +157,7 @@ export interface DataProvider {
   completeStarterHabits: (uid: string, selected: readonly StarterHabit[]) => Promise<void>;
   updateHabit: (uid: string, habitId: string, data: Partial<Habit>) => Promise<void>;
   deleteHabit: (uid: string, habitId: string) => Promise<void>;
-  setHabitDeletedFromPeriodKey: (uid: string, habitId: string, periodKey: string) => Promise<void>;
+  applyTodayChange: (uid: string, change: TodayChange) => Promise<PeriodDoc>;
   updateHabitOrder: (uid: string, habitId: string, order: number) => Promise<void>;
   
   // Period Docs

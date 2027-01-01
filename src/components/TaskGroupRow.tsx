@@ -16,7 +16,7 @@ interface TaskGroupRowProps {
   onToggleGroup: () => void;
   onToggleHabit: (id: string, isOneOff: boolean, completed: boolean) => void;
   onSubToggleHabit: (id: string, isOneOff: boolean, idx: number) => void;
-  onDeleteHabit: (id: string, name: string, isOneOff: boolean) => void;
+  onDeleteHabit: (id: string, isOneOff: boolean) => Promise<void>;
   onEditHabit?: (habit: any) => void;
   onUngroup: () => void;
   onRenameGroup: (newName: string) => void;
@@ -210,7 +210,7 @@ export const TaskGroupRow: React.FC<TaskGroupRowProps> = ({
                         isGroupingMode={isGroupingMode}
                         onToggle={() => onToggleHabit(h.id, h.isOneOff, h.completed)}
                         onSubToggle={(idx) => onSubToggleHabit(h.id, h.isOneOff, idx)}
-                        onDelete={() => onDeleteHabit(h.id, h.name, h.isOneOff)}
+                        onDelete={() => onDeleteHabit(h.id, h.isOneOff)}
                         onEdit={onEditHabit ? () => onEditHabit(h) : undefined}
                         isWeekly={group.periodicity === 'weekly'}
                         onIncrementCount={onIncrementHabitCount ? () => onIncrementHabitCount(h.id) : undefined}
@@ -229,7 +229,7 @@ export const TaskGroupRow: React.FC<TaskGroupRowProps> = ({
                     isGroupingMode={isGroupingMode}
                     onToggle={() => onToggleHabit(h.id, h.isOneOff, h.completed)}
                     onSubToggle={(idx) => onSubToggleHabit(h.id, h.isOneOff, idx)}
-                    onDelete={() => onDeleteHabit(h.id, h.name, h.isOneOff)}
+                    onDelete={() => onDeleteHabit(h.id, h.isOneOff)}
                     onEdit={onEditHabit ? () => onEditHabit(h) : undefined}
                     isWeekly={group.periodicity === 'weekly'}
                     onIncrementCount={onIncrementHabitCount ? () => onIncrementHabitCount(h.id) : undefined}

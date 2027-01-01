@@ -1,4 +1,4 @@
-import type { Habit, HabitConversion, PeriodDoc, UserSettings } from '../types';
+import type { Habit, HabitConversion, PeriodDoc, TaskGroup, TodayChange, UserSettings } from '../types';
 import { getDailyKey, getWeeklyKey } from './dateUtils';
 import { assertHabitListRevision } from './habitLists';
 
@@ -6,7 +6,12 @@ function conflict(): never {
   throw new Error('This habit changed elsewhere. Reload before trying again.');
 }
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+// Firestore maps can come back with different field ordering. Array order matters.
+const serialize = (value: unknown) => JSON.stringify(value, (_, entry) =>
+  entry && typeof entry === 'object' && !Array.isArray(entry)
+    ? Object.fromEntries(Object.keys(entry).sort().map(key => [key, entry[key]]))
+    : entry);
+const same = (a: unknown, b: unknown) => a === b || serialize(a) === serialize(b);
 
 // A check, its count and its skipped state form one change. Never apply a stale
 // snapshot of every habit to a period another editor has just saved.
@@ -51,6 +56,108 @@ export function mergePeriod(current: PeriodDoc | null, base: PeriodDoc | null | 
     }
   }
   return patch;
+}
+
+function updateLayout(change: TodayChange, groups: TaskGroup[], order: string[]) {
+  const { id } = change.item;
+  if (change.kind === 'group') {
+    const group = groups.find(g => g.id === id);
+    if (!group) return { taskGroups: groups, habitOrder: order };
+    // Older layouts can still list a member separately from its group.
+    const members = new Set(group.habitIds);
+    const habitOrder = order.filter(key => !members.has(key));
+    const index = habitOrder.indexOf(id);
+    if (index < 0) habitOrder.push(...members);
+    else habitOrder.splice(index, 1, ...members);
+    return { taskGroups: groups.filter(g => g.id !== id), habitOrder };
+  }
+
+  if ('edit' in change && change.edit.groupId === change.edit.previousGroupId) {
+    return { taskGroups: groups, habitOrder: order };
+  }
+  const placement = 'edit' in change ? change.edit : 'placement' in change ? change.placement : undefined;
+  const removed = new Set([id]);
+  const taskGroups = groups.flatMap(group => {
+    if (placement?.groupId === group.id) {
+      return [{ ...group, habitIds: [...group.habitIds.filter(key => key !== id), id] }];
+    }
+    if (!group.habitIds.includes(id)) return [group];
+    const habitIds = group.habitIds.filter(key => key !== id);
+    if (habitIds.length) return [{ ...group, habitIds }];
+    removed.add(group.id);
+    return [];
+  });
+  const habitOrder = order.filter(key => !removed.has(key));
+  if (placement?.newGroup) {
+    taskGroups.unshift(placement.newGroup);
+    habitOrder.unshift(placement.newGroup.id);
+  } else if (placement && !placement.groupId) {
+    habitOrder.unshift(id);
+  }
+  return { taskGroups, habitOrder };
+}
+
+export function prepareTodayChange(change: TodayChange, current: PeriodDoc | null, settings: Partial<UserSettings>, habit?: Habit) {
+  const { periodicity, periodKey, item } = change;
+  const daily = periodicity === 'daily';
+  if (periodKey !== (daily ? getDailyKey() : getWeeklyKey())) conflict();
+  assertHabitListRevision(current, change.revision);
+  const groupKey = daily ? 'defaultDailyTaskGroups' : 'defaultWeeklyTaskGroups';
+  const orderKey = daily ? 'defaultDailyHabitOrder' : 'defaultWeeklyHabitOrder';
+  const groups = current?.taskGroups ?? settings[groupKey] ?? [];
+  const order = current?.habitOrder ?? settings[orderKey] ?? [];
+  if ('placement' in change) {
+    const { groupId, newGroup } = change.placement;
+    if (habit || current?.oneOffHabits?.some(h => h.id === item.id)) conflict();
+    if (groupId && !newGroup && !groups.some(g => g.id === groupId)) conflict();
+  } else if ('edit' in change) {
+    const { previousGroupId, groupId, newGroup } = change.edit;
+    const source = groups.find(g => g.habitIds.includes(item.id));
+    if (previousGroupId !== groupId && (source?.id ?? '') !== previousGroupId) conflict();
+    if (groupId && groupId !== previousGroupId && !newGroup && !groups.some(g => g.id === groupId)) conflict();
+  }
+  const period: PeriodDoc = {
+    done: {}, skippedHabitIds: [], oneOffHabits: [], ...current,
+    ...updateLayout(change, groups, order), updatedAt: new Date(),
+  };
+  let habitUpdate: Partial<Habit> | undefined;
+  if (change.kind === 'addTask') {
+    period.oneOffHabits = [change.item, ...period.oneOffHabits];
+  } else if (change.kind === 'group') {
+    if (!same(groups.find(g => g.id === item.id), item)) conflict();
+  } else if (change.kind === 'editTask') {
+    if (!same(period.oneOffHabits.find(h => h.id === item.id), item)) conflict();
+    period.oneOffHabits = period.oneOffHabits.map(h => {
+      if (h.id !== item.id) return h;
+      const updated = { ...h, ...change.edit.fields };
+      if (!updated.categoryId) delete updated.categoryId;
+      return updated;
+    });
+  } else if (change.kind === 'task') {
+    if (!same(period.oneOffHabits.find(h => h.id === item.id), item)) conflict();
+    period.oneOffHabits = period.oneOffHabits.filter(h => h.id !== item.id);
+    period.done = { ...period.done };
+    period.subDone = { ...period.subDone };
+    delete period.done[item.id];
+    delete period.subDone[item.id];
+    period.skippedHabitIds = period.skippedHabitIds.filter(id => id !== item.id);
+  } else if (change.kind === 'habit' || change.kind === 'editHabit') {
+    if (!habit || habit.periodicity !== periodicity || habit.name !== item.name
+      || habit.habitListId !== change.item.habitListId
+      || habit.deletedFromPeriodKey !== change.item.deletedFromPeriodKey) conflict();
+    if (change.kind === 'habit') habitUpdate = { deletedFromPeriodKey: periodKey };
+    else {
+      const { fields } = change.edit;
+      for (const key of Object.keys(fields) as (keyof typeof fields)[]) {
+        if (habit[key] !== change.item[key]) conflict();
+      }
+      if (Object.keys(fields).length) habitUpdate = fields;
+    }
+  }
+
+  // Apply the same operation to the latest defaults without replacing unrelated edits.
+  const layout = updateLayout(change, settings[groupKey] ?? [], settings[orderKey] ?? []);
+  return { period, habitUpdate, defaults: { [groupKey]: layout.taskGroups, [orderKey]: layout.habitOrder } };
 }
 
 export function prepareConversion(change: HabitConversion, habit: Habit | undefined, source: PeriodDoc | null,

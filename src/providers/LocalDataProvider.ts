@@ -1,9 +1,9 @@
 import { appStorage } from '@3gaspo/app-ui/guestSession';
-import { DataProvider, Habit, PeriodDoc, Periodicity, Category, UserSettings, ResetOption, StarterHabit, HabitListSelection, HabitConversion } from '../types';
+import { DataProvider, Habit, PeriodDoc, Periodicity, Category, UserSettings, ResetOption, StarterHabit, HabitListSelection, HabitConversion, TodayChange } from '../types';
 import { getCategoryDefaultColor } from '../utils/categoryUtils';
 import { DEFAULT_THEME } from '@3gaspo/app-ui/themePreference';
 import { buildStarterHabits } from '../utils/starterHabits';
-import { mergePeriod, prepareConversion } from '../utils/periodChanges';
+import { mergePeriod, prepareConversion, prepareTodayChange } from '../utils/periodChanges';
 import { assertHabitListRevision, prepareHabitListSelection, resetHabitListHistory } from '../utils/habitLists';
 import { getDailyKey, getPeriodStart, getWeeklyKey } from '../utils/dateUtils';
 
@@ -20,6 +20,23 @@ export class LocalDataProvider implements DataProvider {
     return locks ? locks.request(this.getStorageKey(uid, 'habits'), operation) : operation();
   }
 
+  private writeTogether(operation: (write: (key: string, value: unknown) => void) => void) {
+    const undo = new Map<string, string | null>();
+    try {
+      operation((key, value) => {
+        const before = appStorage.getItem(key);
+        appStorage.setItem(key, JSON.stringify(value));
+        if (!undo.has(key)) undo.set(key, before);
+      });
+    } catch (error) {
+      for (const [key, value] of [...undo].reverse()) {
+        if (value === null) appStorage.removeItem(key);
+        else appStorage.setItem(key, value);
+      }
+      throw error;
+    }
+  }
+
   async convertHabit(uid: string, change: HabitConversion) {
     await this.withLock(uid, () => {
       const storage = this.readHabitStorage(uid);
@@ -31,13 +48,7 @@ export class LocalDataProvider implements DataProvider {
       const settings = this.readSettings(appStorage.getItem(settingsKey));
       const { destination, previous, defaults, created } = prepareConversion(change, habit, read(sourceKey), read(targetKey),
         settings, change.kind === 'toRecurring' ? newHabitId() : undefined);
-      const undo = new Map<string, string | null>();
-      const write = (key: string, value: unknown) => {
-        const before = appStorage.getItem(key);
-        appStorage.setItem(key, JSON.stringify(value));
-        undo.set(key, before);
-      };
-      try {
+      this.writeTogether(write => {
         write(targetKey, destination);
         if (previous) {
           write(sourceKey, previous);
@@ -48,13 +59,7 @@ export class LocalDataProvider implements DataProvider {
         else if (change.kind === 'moveOneOff') return;
         else habit!.deletedFromPeriodKey = change.sourceKey;
         this.writeHabitStorage(uid, storage);
-      } catch (error) {
-        for (const [key, value] of [...undo].reverse()) {
-          if (value === null) appStorage.removeItem(key);
-          else appStorage.setItem(key, value);
-        }
-        throw error;
-      }
+      });
     });
   }
 
@@ -139,14 +144,29 @@ export class LocalDataProvider implements DataProvider {
     });
   }
 
-  async setHabitDeletedFromPeriodKey(uid: string, habitId: string, periodKey: string): Promise<void> {
+  async applyTodayChange(uid: string, change: TodayChange) {
     return this.withLock(uid, () => {
-      const state = this.readHabitStorage(uid);
-      const habit = state.habits.find(h => h.id === habitId);
-      if (habit) {
-        habit.deletedFromPeriodKey = periodKey;
-        this.writeHabitStorage(uid, state);
-      }
+      const periodKey = this.getStorageKey(uid, `period_${change.periodicity}_${change.periodKey}`);
+      const settingsKey = this.getStorageKey(uid, 'settings');
+      const current = JSON.parse(appStorage.getItem(periodKey) ?? 'null');
+      const settings = this.readSettings(appStorage.getItem(settingsKey));
+      const state = change.kind === 'habit' || change.kind === 'editHabit' || change.kind === 'addHabit'
+        ? this.readHabitStorage(uid) : undefined;
+      const habit = state?.habits.find(h => h.id === change.item.id);
+      const { period, defaults, habitUpdate } = prepareTodayChange(change, current, settings, habit);
+      this.writeTogether(write => {
+        write(periodKey, period);
+        write(settingsKey, { ...settings, ...defaults });
+        if (change.kind === 'addHabit') {
+          state.habits.push(change.item);
+          this.writeHabitStorage(uid, state);
+        } else if (habit && habitUpdate) {
+          Object.assign(habit, habitUpdate);
+          if (habitUpdate.categoryId === '') delete habit.categoryId;
+          this.writeHabitStorage(uid, state);
+        }
+      });
+      return period;
     });
   }
 

@@ -1,10 +1,10 @@
 import { getFirestore, initializeFirestore, collection, doc, documentId, getDoc, getDocs, getDocsFromServer, setDoc, updateDoc, query, where, deleteDoc, writeBatch, deleteField, runTransaction } from 'firebase/firestore';
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { DataProvider, Habit, PeriodDoc, Periodicity, Category, UserSettings, StarterHabit, HabitListSelection, HabitConversion } from '../types';
+import { DataProvider, Habit, PeriodDoc, Periodicity, Category, UserSettings, StarterHabit, HabitListSelection, HabitConversion, TodayChange } from '../types';
 import { getCategoryDefaultColor } from '../utils/categoryUtils';
 import { DEFAULT_THEME } from '@3gaspo/app-ui/themePreference';
 import { buildStarterHabits } from '../utils/starterHabits';
-import { mergePeriod, prepareConversion } from '../utils/periodChanges';
+import { mergePeriod, prepareConversion, prepareTodayChange } from '../utils/periodChanges';
 import { assertHabitListRevision, DEFAULT_HABIT_LIST, prepareHabitListSelection, resetHabitListHistory } from '../utils/habitLists';
 import { getDailyKey, getPeriodStart, getWeeklyKey } from '../utils/dateUtils';
 
@@ -129,9 +129,28 @@ export class FirestoreDataProvider implements DataProvider {
     await deleteDoc(d);
   }
 
-  async setHabitDeletedFromPeriodKey(uid: string, habitId: string, periodKey: string): Promise<void> {
-    const d = doc(this.db, 'users', uid, 'habits', habitId);
-    await updateDoc(d, { deletedFromPeriodKey: periodKey });
+  async applyTodayChange(uid: string, change: TodayChange) {
+    const collectionName = change.periodicity === 'daily' ? 'periodDaily' : 'periodWeekly';
+    const periodRef = doc(this.db, 'users', uid, collectionName, change.periodKey);
+    const settingsRef = doc(this.db, 'users', uid, 'settings', 'general');
+    const habitRef = change.kind === 'habit' || change.kind === 'editHabit' || change.kind === 'addHabit'
+      ? doc(this.db, 'users', uid, 'habits', change.item.id) : null;
+    return runTransaction(this.db, async tx => {
+      const [current, settings, habit] = await Promise.all([
+        tx.get(periodRef), tx.get(settingsRef), habitRef && tx.get(habitRef),
+      ]);
+      const { period, defaults, habitUpdate } = prepareTodayChange(change, (current.data() as PeriodDoc) ?? null,
+        settings.data() ?? {}, habit?.data() as Habit | undefined);
+      if (habitRef && change.kind === 'addHabit') {
+        const { id, ...definition } = change.item;
+        tx.set(habitRef, cleanData(definition));
+      } else if (habitRef && habitUpdate) tx.update(habitRef, {
+        ...habitUpdate, ...(habitUpdate.categoryId === '' ? { categoryId: deleteField() } : {}),
+      });
+      tx.set(periodRef, cleanData(period));
+      tx.set(settingsRef, cleanData(defaults), { merge: true });
+      return period;
+    });
   }
 
   async updateHabitOrder(uid: string, habitId: string, order: number): Promise<void> {
